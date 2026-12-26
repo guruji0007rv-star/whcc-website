@@ -21,3 +21,5 @@ gh api "repos/$USER_NAME/$REPO/pages" >/dev/null 2>&1 || \
   gh api -X POST "repos/$USER_NAME/$REPO/pages" -f 'source[branch]=main' -f 'source[path]=/' >/dev/null
 echo
 echo "Website (1-3 minute mein chalu): https://$USER_NAME.github.io/$REPO/"
+# Firebase wala address bana ho to use bhi update karo.
+[ ! -f .site ] || bash web.sh

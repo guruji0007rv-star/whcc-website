@@ -3,3 +3,6 @@ firebase.json
 .firebase/
 *.log
 .project
+.site
+public_build/
+hosting.json
