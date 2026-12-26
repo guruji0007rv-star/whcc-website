@@ -1,12 +1,59 @@
 import { createStore, DEMO } from './store.js';
 import { t, getLang, setLang } from './i18n.js';
 import { parseMatch, matchId } from './csv.js';
-import { playerStats, teamTable, MIN_INNINGS } from './stats.js';
+import { playerStats, teamTable, POINTS, MIN_INNINGS } from './stats.js';
 
 const $ = s => document.querySelector(s);
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 let store, user = null, owner = false, role = {}, showTest = false, draft = null;
-const sel = { fmt: 'overall', cat: 'points', tid: '' };
+const sel = { scope: 'overall', tid: '', cat: 'player', fmt: 'overall', type: 'points' };
+let copies = [];
+const NA = () => t('na');
+const num = v => v === null || v === undefined ? null : Number.isInteger(v) ? String(v) : v.toFixed(2);
+const copyBtn = (text, aria, label = t('copy')) => btn('copy', label, { i: copies.push(text) - 1 }, '', aria);
+async function rulesFor(tid) {
+  const official = { ...POINTS, ...(await store.get('settings', 'official')) };
+  return tid ? { ...official, ...(await store.get('settings', tid)) } : official;
+}
+// Chune hue filter ke hisab se data: list aur profile dono yahi use karte hain.
+async function view() {
+  const teams = await loadTeams(), ts = (await store.list('tournaments')).filter(x => showTest || !x.test);
+  if (sel.scope !== 'tournament' || !ts.some(x => x.id === sel.tid)) sel.tid = sel.scope === 'tournament' ? ts[0]?.id || '' : '';
+  const ms = (await loadMatches()).filter(m => (sel.fmt === 'overall' || m.format === sel.fmt) && (sel.scope === 'overall' || m.tournamentId === sel.tid));
+  const rules = await rulesFor(sel.tid);
+  const tour = ts.find(x => x.id === sel.tid);
+  const title = `${t('official')}: ${tour ? tour.name : t('overallR')}, ${t(sel.fmt)}`;
+  return { teams, ts, ms, rules, title };
+}
+function playerList(ms, rules, type) {
+  let list = playerStats(ms, rules);
+  if (type === 'batAvg') list = list.filter(p => p.inns >= MIN_INNINGS && p.batAvg !== null);
+  else if (type === 'bowlAvg') list = list.filter(p => p.bowlInns >= MIN_INNINGS && p.bowlAvg !== null);
+  else list = list.filter(p => p[type] > 0);
+  return list.sort((a, b) => (type === 'bowlAvg' ? a[type] - b[type] : b[type] - a[type]) || a.name.localeCompare(b.name));
+}
+const fields = p => [
+  ['fantasy', num(p.points)], ['oRuns', num(p.runs)], ['oWkts', num(p.wkts)], ['oSixes', num(p.sixes)], ['oFours', num(p.fours)],
+  ['cent', num(p.hundreds)], ['half', num(p.fifties)], ['c_batAvg', num(p.batAvg)], ['c_bowlAvg', num(p.bowlAvg)],
+  ['sr', num(p.strikeRate)], ['econ', num(p.economy)], ['totalM', num(p.matches)], ['totalI', num(p.inns)], ['notOuts', num(p.notOuts)],
+  ['highest', p.best === null ? null : p.best + (p.bestNotOut ? '*' : '')]
+];
+const teamFields = (r, team, rank) => [
+  ['rank', num(rank)], ['team', team?.name ?? null], ['country', team?.country || null], ['totalPts', num(r?.points ?? null)],
+  ['played', num(r?.played ?? null)], ['won', num(r?.won ?? null)], ['lost', num(r?.lost ?? null)], ['shared', num(r?.shared ?? null)],
+  ['winPct', r?.played ? (r.won * 100 / r.played).toFixed(1) + '%' : null]
+];
+const copyText = (title, list) => [title, '', ...list.map(([k, v]) => `${t(k)}: ${v ?? NA()}`)].join('\n');
+const statList = (name, list) => `<ul class="stats">${list.map(([k, v]) => `<li><span>${esc(t(k))}: <strong>${esc(v ?? NA())}</strong></span>${v === null ? '' : copyBtn(v, `${t('copy')} ${name} ${t(k)}`)}</li>`).join('')}</ul>`;
+async function copy(text) {
+  try { await navigator.clipboard.writeText(text); }
+  catch {
+    const a = document.createElement('textarea'); a.value = text; document.body.append(a); a.select();
+    const ok = document.execCommand('copy'); a.remove();
+    if (!ok) return say(t('failed'));
+  }
+  say(t('copied'));
+}
 const can = p => owner || !!role[p];
 const admin = () => owner || !!role.president;
 const say = m => { $('#status').textContent = ''; setTimeout(() => { $('#status').textContent = m; }, 60); };
@@ -46,35 +93,67 @@ const pages = {
     return `<h1>${esc(t('home'))}</h1><p>${esc(t('welcome'))}</p><h2>${esc(t('latest'))}</h2>${ms.slice(0, 5).map(m => matchCard(m, teams)).join('') || `<p>${esc(t('none'))}</p>`}`;
   },
   async rankings() {
-    const all = await loadMatches(), teams = await loadTeams(), ts = await store.list('tournaments');
-    const ms = all.filter(m => (sel.fmt === 'overall' || m.format === sel.fmt) && (!sel.tid || m.tournamentId === sel.tid));
-    const cats = ['points', 'runs', 'wkts', 'sixes', 'batAvg', 'bowlAvg', 'fifties', 'hundreds', 'teams'];
-    const pick = (id, label, html) => `<label for="${id}">${esc(t(label))}</label><select id="${id}">${html}</select>`;
-    let out;
-    const title = `${t('c_' + sel.cat)}, ${t(sel.fmt)}`;
-    if (sel.cat === 'teams') {
-      out = table(title, [t('rank'), t('team'), t('mt'), t('won'), t('lost'), t('shared'), t('pts'), 'NRR'],
-        teamTable(ms).map((r, i) => [i + 1, esc(tname(teams, r.id)), r.played, r.won, r.lost, r.shared, r.points, r.nrr.toFixed(2)]));
+    const { teams, ts, ms, rules, title } = await view();
+    const pick = (id, label, options) => `<label for="${id}">${esc(t(label))}</label><select id="${id}">${options}</select>`;
+    const types = ['points', 'runs', 'wkts', 'sixes', 'batAvg', 'bowlAvg', 'fifties', 'hundreds'];
+    let rows;
+    if (sel.cat === 'team') {
+      rows = teamTable(ms, rules).map((r, i) => {
+        const team = teams.find(x => x.id === r.id), name = team?.name || '?';
+        return `<li class="card"><p class="pos">${esc(t('rank'))} ${i + 1}</p><h3><a href="#team/${esc(r.id)}">${esc(name)}</a></h3>
+<p>${esc(t('totalPts'))}: <strong>${r.points}</strong></p>${statList(name, teamFields(r, team, i + 1).slice(2).filter(f => f[0] !== 'totalPts'))}
+<div class="row">${copyBtn(copyText(title, teamFields(r, team, i + 1)), `${t('copy')} ${name} ${t('complete')}`)}</div></li>`;
+      });
     } else {
-      const c = sel.cat;
-      let list = playerStats(ms);
-      if (c === 'batAvg') list = list.filter(p => p.inns >= MIN_INNINGS);
-      else if (c === 'bowlAvg') list = list.filter(p => p.bowlInns >= MIN_INNINGS && p.wkts);
-      else list = list.filter(p => p[c] > 0);
-      list.sort((a, b) => c === 'bowlAvg' ? a[c] - b[c] : b[c] - a[c]);
-      out = table(title, [t('rank'), t('player'), t('value'), t('mt')],
-        list.slice(0, 100).map((p, i) => [i + 1, esc(p.name), c.endsWith('Avg') ? p[c].toFixed(2) : p[c], p.matches]));
+      rows = playerList(ms, rules, sel.type).slice(0, 100).map((p, i) => {
+        const team = teams.find(x => x.id === p.teamId)?.name;
+        const value = sel.type === 'points' ? `${p.points} ${t('pts')}` : `${t('c_' + sel.type)}: ${num(p[sel.type])}`;
+        const full = copyText(title, [['rank', i + 1], ['player', p.name], ['team', team ?? null], ...fields(p)]);
+        return `<li class="card"><p class="pos">${esc(t('rank'))} ${i + 1}</p><h3><a href="#player/${encodeURIComponent(p.id)}">${esc(p.name)}</a></h3>
+<p>${team ? esc(team) + '<br>' : ''}<strong>${esc(value)}</strong></p><div class="row">${copyBtn(full, `${t('copy')} ${p.name} ${t('complete')}`)}</div></li>`;
+      });
     }
-    return `<h1>${esc(t('rankings'))}</h1>${pick('fFmt', 'format', ['overall', 'T10', 'OD', 'TEST'].map(f => opt(f, t(f), sel.fmt)).join(''))}
-${pick('fCat', 'category', cats.map(c => opt(c, t('c_' + c), sel.cat)).join(''))}
-${pick('fTid', 'tournament', opt('', t('all'), sel.tid) + ts.filter(x => showTest || !x.test).map(x => opt(x.id, x.name, sel.tid)).join(''))}
-${sel.cat.endsWith('Avg') ? `<p class="note">${esc(t('minInns'))}</p>` : ''}${out}`;
+    return `<h1>${esc(t('rankings'))}</h1>${pick('fAuth', 'authority', opt('whcc', t('official'), 'whcc'))}
+${pick('fScope', 'scope', opt('overall', t('overallR'), sel.scope) + opt('tournament', t('tourR'), sel.scope))}
+${sel.scope === 'tournament' ? pick('fTid', 'tournament', ts.map(x => opt(x.id, x.name, sel.tid)).join('') || opt('', t('none'), '')) : ''}
+${pick('fCat', 'rankCat', opt('player', t('player'), sel.cat) + opt('team', t('team'), sel.cat))}
+${pick('fFmt', 'format', ['overall', 'T10', 'OD', 'TEST'].map(f => opt(f, t(f), sel.fmt)).join(''))}
+${sel.cat === 'player' ? pick('fType', 'category', types.map(c => opt(c, t('c_' + c), sel.type)).join('')) : ''}
+<h2>${esc(title)}</h2>${sel.cat === 'player' && sel.type.endsWith('Avg') ? `<p class="note">${esc(t('minInns'))}</p>` : ''}
+${rows.length ? `<ol class="ranks">${rows.join('')}</ol>` : `<p>${esc(t('noRank'))}</p>`}`;
+  },
+  async player(id) {
+    const { teams, ms, rules, title } = await view();
+    const p = playerStats(ms, rules).find(x => x.id === decodeURIComponent(id || ''));
+    if (!p) return `<h1>${esc(t('player'))}</h1><p>${esc(t('noRank'))}</p><p><a class="btn" href="#rankings">${esc(t('back'))}</a></p>`;
+    const team = teams.find(x => x.id === p.teamId)?.name;
+    return `<p><a class="btn" href="#rankings">${esc(t('back'))}</a></p><h1>${esc(p.name)}</h1><p>${esc(title)}${team ? `<br>${esc(team)}` : ''}</p>
+<div class="row">${copyBtn(copyText(title, [['player', p.name], ['team', team ?? null], ...fields(p)]), `${t('copyAll')}: ${p.name}`, t('copyAll'))}</div>${statList(p.name, fields(p))}`;
+  },
+  async team(id) {
+    const { teams, ts, ms, rules, title } = await view();
+    const team = teams.find(x => x.id === id);
+    if (!team) return `<h1>${esc(t('none'))}</h1>`;
+    const table_ = teamTable(ms, rules), i = table_.findIndex(r => r.id === id);
+    const list = teamFields(table_[i], team, i < 0 ? null : i + 1);
+    const history = [];
+    for (const x of ts) {
+      const tm = ms.filter(m => m.tournamentId === x.id);
+      const tt = teamTable(tm, await rulesFor(x.id)), k = tt.findIndex(r => r.id === id);
+      if (k >= 0) history.push([k + 1, esc(x.name), tt[k].played, tt[k].won, tt[k].points]);
+    }
+    return `<p><a class="btn" href="#rankings">${esc(t('back'))}</a></p><h1>${esc(team.name)}</h1><p>${esc(title)}</p>
+<div class="row">${copyBtn(copyText(title, list), `${t('copyAll')}: ${team.name}`, t('copyAll'))}</div>${statList(team.name, list)}
+<h2>${esc(t('history'))}</h2>${table(`${team.name}: ${t('history')}`, [t('rank'), t('tournament'), t('mt'), t('won'), t('pts')], history)}
+<h2>${esc(t('matches'))}</h2>${ms.filter(m => m.teamIds.includes(id)).map(m => matchCard(m, teams)).join('') || `<p>${esc(t('none'))}</p>`}`;
   },
   async tournaments() {
     const ts = (await store.list('tournaments')).filter(x => showTest || !x.test), ms = await loadMatches(), teams = await loadTeams();
+    const rules = new Map();
+    for (const x of ts) rules.set(x.id, await rulesFor(x.id));
     return `<h1>${esc(t('tournaments'))}</h1>` + (ts.map(x => card(`${x.name}${x.test ? ` (${t('testTag')})` : ''}`,
       `<p>${esc(t(x.format))}. ${esc(x.stages.join(', '))}</p>` + table(`${x.name}: ${t('c_teams')}`, [t('rank'), t('team'), t('mt'), t('won'), t('lost'), t('shared'), t('pts'), 'NRR'],
-        teamTable(ms.filter(m => m.tournamentId === x.id)).map((r, i) => [i + 1, esc(tname(teams, r.id)), r.played, r.won, r.lost, r.shared, r.points, r.nrr.toFixed(2)])))).join('') || `<p>${esc(t('none'))}</p>`);
+        teamTable(ms.filter(m => m.tournamentId === x.id), rules.get(x.id)).map((r, i) => [i + 1, esc(tname(teams, r.id)), r.played, r.won, r.lost, r.shared, r.points, r.nrr.toFixed(2)])))).join('') || `<p>${esc(t('none'))}</p>`);
   },
   async matches(id) {
     const ms = await loadMatches(), teams = await loadTeams();
@@ -136,7 +215,7 @@ ${sel.cat.endsWith('Avg') ? `<p class="note">${esc(t('minInns'))}</p>` : ''}${ou
         body += `<ul>${rs.filter(r => r.stage === 'md').map(r => reqLine(r, act(r, 'committee', t('approve'), 'go'), act(r, 'rejected', t('reject'), 'bad'))).join('')}
 ${rs.filter(r => r.stage === 'member').map(r => reqLine(r, act(r, 'removal', t('askRemove'), 'bad'), '')).join('')}</ul>`;
       }
-      body += `<form data-form="team"><label for="tn">${esc(t('teamName'))}</label><input id="tn" name="name" required maxlength="40"><div class="row"><button class="go">${esc(t('createTeam'))}</button></div></form>`;
+      body += `<form data-form="team"><label for="tn">${esc(t('teamName'))}</label><input id="tn" name="name" required maxlength="40"><label for="tco">${esc(t('country'))}</label><input id="tco" name="country" required maxlength="40"><div class="row"><button class="go">${esc(t('createTeam'))}</button></div></form>`;
       out += card(t('myTeam'), body);
     }
     if (can('team')) {
@@ -145,7 +224,8 @@ ${rs.filter(r => r.stage === 'member').map(r => reqLine(r, act(r, 'removal', t('
       out += card(t('joinReq'), `<ul>${rs.filter(r => r.stage === 'committee').map(r => reqLine(r, act(r, 'member', t('approve'), 'go'), act(r, 'rejected', t('reject'), 'bad'))).join('')}
 ${rs.filter(r => r.stage === 'removal').map(r => reqLine(r, act(r, 'removed', `${t('approve')} (${t('askRemove')})`, 'bad'), act(r, 'member', t('reject'), ''))).join('') || (rs.some(r => r.stage === 'committee') ? '' : `<li>${esc(t('none'))}</li>`)}</ul>`);
     }
-    if (can('match')) out += await matchTools(teams);
+    if (can('team')) out += card(t('country'), teams.filter(x => x.status === 'approved').map(x => `<form data-form="country" data-id="${esc(x.id)}"><label for="co-${esc(x.id)}">${esc(x.name)}: ${esc(t('country'))}</label><input id="co-${esc(x.id)}" name="country" maxlength="40" value="${esc(x.country || '')}"><div class="row"><button aria-label="${esc(`${t('save')}: ${x.name}`)}">${esc(t('save'))}</button></div></form>`).join('') || `<p>${esc(t('none'))}</p>`);
+    if (can('match')) out += await matchTools(teams) + await rulesTool();
     if (admin()) {
       const users = await store.list('users'), roles = await store.list('roles');
       const forms = users.filter(u => owner || u.id !== user.uid).map(u => {
@@ -160,6 +240,15 @@ ${rs.filter(r => r.stage === 'removal').map(r => reqLine(r, act(r, 'removed', `$
     return out;
   }
 };
+
+const RULE_KEYS = ['run', 'four', 'six', 'wicket', 'teamWin', 'potm', 'tableWin', 'tableShared'];
+let ruleTarget = 'official';
+async function rulesTool() {
+  const ts = (await store.list('tournaments')).filter(x => owner || !x.test);
+  const cur = await rulesFor(ruleTarget === 'official' ? '' : ruleTarget);
+  return card(t('rulesT'), `<label for="ruleFor">${esc(t('rulesFor'))}</label><select id="ruleFor">${opt('official', t('official'), ruleTarget)}${ts.map(x => opt(x.id, x.name, ruleTarget)).join('')}</select>
+<form data-form="rules">${RULE_KEYS.map(k => `<label for="p-${k}">${esc(t('r_' + k))}</label><input id="p-${k}" name="${k}" type="number" inputmode="decimal" step="any" min="0" max="1000" required value="${cur[k]}">`).join('')}<div class="row"><button class="go">${esc(t('save'))}</button></div></form>`);
+}
 
 async function matchTools(teams) {
   const ts = (await store.list('tournaments')).filter(x => owner || !x.test);
@@ -191,7 +280,8 @@ async function render(focus) {
   const [route, arg] = (location.hash.slice(1) || 'home').split('/');
   const page = pages[route] ? route : 'home', mine = ++seq;
   const keep = document.activeElement?.id;
-  chrome(page);
+  chrome(['player', 'team'].includes(page) ? 'rankings' : page);
+  copies = [];
   let html;
   try { html = await pages[page](arg); }
   catch (e) { console.error(e); html = `<h1>${esc(t('failed'))}</h1>`; }
@@ -218,6 +308,7 @@ document.addEventListener('click', async e => {
   try {
     if (act === 'signin') return await store.signIn();
     if (act === 'signout') return await store.signOut();
+    if (act === 'copy') return await copy(copies[b.dataset.i]);
     if (['teamNo', 'delMatch'].includes(act) || ['removed', 'rejected'].includes(to)) if (!confirm(t('sure'))) return;
     b.disabled = true;
     if (act === 'teamOk') await write([['update', 'teams', id, { status: 'approved' }]], `team approved ${id}`);
@@ -241,9 +332,11 @@ document.addEventListener('change', async e => {
   if (id === 'lang') { setLang(value); await render(); }
   else if (id === 'demo') { value ? await store.signIn(value) : await store.signOut(); }
   else if (id === 'showTest') { showTest = e.target.checked; await render(); }
-  else if (id === 'fFmt') { sel.fmt = value; await render(); }
-  else if (id === 'fCat') { sel.cat = value; await render(); }
-  else if (id === 'fTid') { sel.tid = value; await render(); }
+  else if (id === 'ruleFor') { ruleTarget = value; await render(); }
+  else {
+    const key = { fScope: 'scope', fTid: 'tid', fCat: 'cat', fFmt: 'fmt', fType: 'type' }[id];
+    if (key) { sel[key] = value; await render(); }
+  }
 });
 
 document.addEventListener('submit', async e => {
@@ -258,7 +351,11 @@ document.addEventListener('submit', async e => {
       await write([['set', 'requests', user.uid, { name: val('name'), email: user.email, playerId: val('playerId'), teamId: val('teamId'), about: val('about'), stage: 'md' }]]);
     } else if (kind === 'team') {
       const id = 'T' + Math.random().toString(36).slice(2, 8).toUpperCase();
-      await write([['set', 'teams', id, { name: val('name'), mdUid: user.uid, mdName: user.name, status: 'pending' }]], `team created ${val('name')}`);
+      await write([['set', 'teams', id, { name: val('name'), country: val('country'), mdUid: user.uid, mdName: user.name, status: 'pending' }]], `team created ${val('name')}`);
+    } else if (kind === 'country') {
+      await write([['update', 'teams', f.dataset.id, { country: val('country') }]], `country set ${f.dataset.id}`);
+    } else if (kind === 'rules') {
+      await write([['set', 'settings', ruleTarget, Object.fromEntries(RULE_KEYS.map(k => [k, Number(val(k))]))]], `point rules changed ${ruleTarget}`);
     } else if (kind === 'role') {
       const uid = f.dataset.uid, old = await store.get('roles', uid);
       const data = { name: f.dataset.name, md: d.has('md'), match: d.has('match'), team: d.has('team'), president: owner ? d.has('president') : !!old?.president };

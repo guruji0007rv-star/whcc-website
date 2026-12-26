@@ -41,6 +41,18 @@ saveMatch:['Save match','मैच सेव करें'],badCsv:['This file c
 dup:['This match is already uploaded.','यह मैच पहले ही अपलोड हो चुका है।'],twoTeams:['Choose two different teams from this tournament.','इस टूर्नामेंट की दो अलग टीमें चुनें।'],
 oversWarn:['Warning: overs in the file do not match the tournament format.','चेतावनी: फ़ाइल के ओवर टूर्नामेंट के फ़ॉर्मेट से मेल नहीं खाते।'],
 pickResult:['Choose the result.','नतीजा चुनें।'],idBad:['Player ID may contain only letters and numbers.','प्लेयर ID में सिर्फ़ अक्षर और अंक हों।'],
+authority:['Ranking authority','रैंकिंग संस्था'],official:['WHCC Official Ranking','WHCC आधिकारिक रैंकिंग'],
+scope:['Ranking scope','रैंकिंग का दायरा'],overallR:['Overall Ranking','कुल रैंकिंग'],tourR:['Tournament Ranking','टूर्नामेंट रैंकिंग'],
+rankCat:['Ranking category','रैंकिंग श्रेणी'],noRank:['No ranking data for this selection yet.','इस चयन के लिए अभी रैंकिंग डेटा नहीं है।'],
+copy:['Copy','कॉपी'],copyAll:['Copy All','सब कॉपी करें'],complete:['complete data','का पूरा डेटा'],copied:['Data copied to clipboard.','डेटा क्लिपबोर्ड में कॉपी हो गया।'],
+na:['Data not available','डेटा उपलब्ध नहीं'],back:['Back to rankings','रैंकिंग पर वापस'],history:['Ranking history','रैंकिंग इतिहास'],
+fantasy:['Fantasy Points','फ़ैंटेसी अंक'],oRuns:['Overall Runs','कुल रन'],oWkts:['Overall Wickets','कुल विकेट'],oSixes:['Overall Sixes','कुल छक्के'],oFours:['Overall Fours','कुल चौके'],
+cent:['Centuries','शतक'],half:['Half Centuries','अर्धशतक'],sr:['Strike Rate','स्ट्राइक रेट'],econ:['Economy Rate','इकॉनमी रेट'],totalM:['Total Matches','कुल मैच'],
+totalI:['Total Innings','कुल पारियाँ'],notOuts:['Not Out','नॉट आउट'],highest:['Highest Score','सर्वोच्च स्कोर'],
+country:['Country','देश'],totalPts:['Total Ranking Points','कुल रैंकिंग अंक'],played:['Matches Played','खेले मैच'],winPct:['Win Percentage','जीत प्रतिशत'],
+rulesT:['Ranking point rules','रैंकिंग अंक के नियम'],rulesFor:['Rules for','किसके नियम'],
+r_run:['Per run','प्रति रन'],r_four:['Extra per four','हर चौके पर अतिरिक्त'],r_six:['Extra per six','हर छक्के पर अतिरिक्त'],r_wicket:['Per wicket','प्रति विकेट'],
+r_teamWin:['Player bonus for team win','टीम जीतने पर खिलाड़ी को'],r_potm:['Player of the match','मैन ऑफ़ द मैच'],r_tableWin:['Team points for a win','जीत पर टीम अंक'],r_tableShared:['Team points for draw or tie','ड्रॉ या टाई पर टीम अंक'],
 logT:['Activity log (last 50)','गतिविधि लॉग (पिछले 50)'],loading:['Loading...','लोड हो रहा है...']
 };
 let lang = 'en';
