@@ -3,6 +3,7 @@ const T = {
 skip:['Skip to content','सीधे सामग्री पर जाएँ'],
 home:['Home','होम'],rankings:['Rankings','रैंकिंग'],tournaments:['Tournaments','टूर्नामेंट'],matches:['Matches','मैच'],
 teams:['Teams','टीमें'],board:['Board','बोर्ड'],me:['My account','मेरा खाता'],manage:['Manage','प्रबंधन'],
+elections:['Election','चुनाव'],
 signin:['Sign in with Google','Google से साइन इन करें'],signout:['Sign out','साइन आउट'],language:['Language','भाषा'],
 demo:['Demo mode: data stays only on this phone. Nothing is shared.','डेमो मोड: डेटा सिर्फ़ इसी फ़ोन में रहता है। किसी और को नहीं दिखेगा।'],
 demoAs:['Demo sign in as','डेमो में इस रूप में साइन इन'],

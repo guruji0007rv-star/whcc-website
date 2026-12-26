@@ -3,10 +3,10 @@ import { t, getLang, setLang } from './i18n.js';
 import { parseMatch, matchId } from './csv.js';
 import { STAGES, isKO, linkResults, nextRound, champion } from './schedule.js';
 import { playerStats, teamTable, POINTS, MIN_INNINGS } from './stats.js';
+import * as gov from './gov.js';
+import { S, L, $, esc, opt, btn, card, say, write, log, newId, emptyBoard, uid, isMember, canC, isPres, myTeam, isStaff, suspended } from './ui.js';
 
-const $ = s => document.querySelector(s);
-const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-let store, user = null, owner = false, role = {}, showTest = false, draft = null;
+let store, user = null, owner = false, showTest = false, draft = null;
 const sel = { scope: 'overall', tid: '', cat: 'player', fmt: 'overall', type: 'points' };
 let copies = [];
 const NA = () => t('na');
@@ -55,28 +55,21 @@ async function copy(text) {
   }
   say(t('copied'));
 }
-const can = p => owner || !!role[p];
-const admin = () => owner || !!role.president;
-const say = m => { $('#status').textContent = ''; setTimeout(() => { $('#status').textContent = m; }, 60); };
-const opt = (v, label, cur) => `<option value="${esc(v)}"${v === cur ? ' selected' : ''}>${esc(label)}</option>`;
-const btn = (act, label, data = {}, cls = '', aria = '') =>
-  `<button type="button" class="${cls}" data-act="${act}" ${Object.entries(data).map(([k, v]) => `data-${k}="${esc(v)}"`).join(' ')}${aria ? ` aria-label="${esc(aria)}"` : ''}>${esc(label)}</button>`;
 const table = (caption, heads, rows) => rows.length
   ? `<div class="scroll" role="region" tabindex="0" aria-label="${esc(caption)}"><table><caption>${esc(caption)}</caption><thead><tr>${heads.map(h => `<th scope="col">${esc(h)}</th>`).join('')}</tr></thead><tbody>${rows.map(r => `<tr>${r.map((c, i) => i === 1 ? `<th scope="row">${c}</th>` : `<td>${c}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`
   : `<p class="note">${esc(t('none'))}</p>`;
-const card = (title, body) => `<section class="card"><h2>${esc(title)}</h2>${body}</section>`;
-const log = (what) => ['set', 'log', `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, { by: user.uid, name: user.name, what, at: Date.now() }];
-
-const loadTeams = () => store.list('teams');
-const loadMatches = async () => (await store.list('matches')).filter(m => showTest || !m.test).sort((a, b) => b.uploadedAt - a.uploadedAt);
+const loadTeams = gov.teamsAll;
+const loadMatches = async (pending = false) => (await store.list('matches')).filter(m => (showTest || !m.test) && (pending || m.status !== 'pending')).sort((a, b) => b.uploadedAt - a.uploadedAt);
 const tname = (teams, id) => teams.find(x => x.id === id)?.name || '?';
 
 function chrome(route) {
   document.documentElement.lang = getLang();
   $('#skip').textContent = t('skip');
-  const links = ['home', 'rankings', 'tournaments', 'matches', 'teams', 'board', 'me'];
-  if (user && (admin() || can('match') || can('team') || can('md'))) links.push('manage');
-  $('#nav').innerHTML = links.map(l => `<a href="#${l}"${route === l ? ' aria-current="page"' : ''}>${esc(t(l))}</a>`).join('');
+  const links = ['home'];
+  if (user) links.push(...(isMember() ? ['rankings', 'tournaments', 'matches', 'teams', 'board', 'elections', 'complaints', 'constitution', 'requests', 'me'] : ['constitution', 'me']));
+  if (user && isStaff()) links.push('manage');
+  const names = { elections: L('Election', 'चुनाव'), complaints: L('Complaints', 'शिकायतें'), constitution: L('Constitution', 'संविधान'), requests: L('Requests', 'Requests') };
+  $('#nav').innerHTML = links.map(l => `<a href="#${l}"${route === l ? ' aria-current="page"' : ''}>${esc(names[l] || t(l))}</a>`).join('');
   const lang = `<label class="row" for="lang">${esc(t('language'))} <select id="lang">${opt('en', 'English', getLang())}${opt('hi', 'हिन्दी', getLang())}</select></label>`;
   let auth;
   if (DEMO) auth = `<label class="row" for="demo">${esc(t('demoAs'))} <select id="demo">${opt('', '-', user?.uid || '')}${Object.values(store.people).map(p => opt(p.uid, p.name, user?.uid)).join('')}</select></label>`;
@@ -90,8 +83,17 @@ const matchCard = (m, teams, del) => `<article class="card"><h3>${esc(tname(team
 
 const pages = {
   async home() {
+    const intro = `<h1>${esc(t('home'))}</h1><p>${esc(t('welcome'))}</p>`;
+    if (!user) return `${intro}<p>${esc(L('Sign in with Google to read the constitution and become a member.', 'संविधान पढ़ने और सदस्य बनने के लिए Google से साइन इन करें।'))}</p>`;
+    if (!isMember()) return `${intro}<p><a class="btn" href="#constitution">${esc(L('Read the constitution', 'संविधान पढ़ें'))}</a></p><p><a class="btn" href="#me">${esc(S.me ? t('me') : L('Membership form', 'सदस्यता form'))}</a></p>`;
+    let notes = '';
+    const n = await gov.pendingCount();
+    if (n) notes += `<p class="card"><a href="#requests">${esc(L(`${n} requests are waiting for your approval`, `${n} requests आपकी मंज़ूरी के इंतज़ार में हैं`))}</a></p>`;
+    const soon = S.board.presidentEnds && S.board.presidentEnds - Date.now() < 7 * 864e5;
+    if (soon) notes += `<p class="card"><a href="#elections">${esc(L('The President’s term is ending. Election time.', 'प्रेसिडेंट का समय पूरा हो रहा है। चुनाव का समय।'))}</a></p>`;
+    for (const a of (await store.list('constitution')).filter(a => Date.now() - a.updated < 14 * 864e5)) notes += `<p class="card"><a href="#constitution">${esc(L('Constitution changed', 'संविधान बदला गया'))}: ${esc(L(a.titleEn, a.titleHi || a.titleEn))}</a></p>`;
     const [ms, teams] = [await loadMatches(), await loadTeams()];
-    return `<h1>${esc(t('home'))}</h1><p>${esc(t('welcome'))}</p><h2>${esc(t('latest'))}</h2>${ms.slice(0, 5).map(m => matchCard(m, teams)).join('') || `<p>${esc(t('none'))}</p>`}`;
+    return `${intro}${notes}<h2>${esc(t('latest'))}</h2>${ms.slice(0, 5).map(m => matchCard(m, teams)).join('') || `<p>${esc(t('none'))}</p>`}`;
   },
   async rankings() {
     const { teams, ts, ms, rules, title } = await view();
@@ -137,13 +139,15 @@ ${rows.length ? `<ol class="ranks">${rows.join('')}</ol>` : `<p>${esc(t('noRank'
     if (!team) return `<h1>${esc(t('none'))}</h1>`;
     const table_ = teamTable(sel.scope === 'tournament' ? ms.filter(m => !isKO(m.stage)) : ms, rules), i = table_.findIndex(r => r.id === id);
     const list = teamFields(table_[i], team, i < 0 ? null : i + 1);
+    const squad = (await gov.members()).filter(m => m.teamId === id).sort((a, b) => a.name.localeCompare(b.name));
+    const playersHtml = `<h2>${esc(t('players'))}</h2><p>${esc(t('md'))}: ${esc(team.mdName)}</p><ul>${squad.map(m => `<li>${esc(m.name)}${m.position ? `, ${esc(gov.posName(m.position))}` : ''}${suspended(m) ? ` (${esc(L('suspended', 'निलंबित'))})` : ''}</li>`).join('') || `<li>${esc(t('none'))}</li>`}</ul>`;
     const history = [];
     for (const x of ts) {
       const tm = ms.filter(m => m.tournamentId === x.id);
       const tt = teamTable(tm.filter(m => !isKO(m.stage)), await rulesFor(x.id)), k = tt.findIndex(r => r.id === id);
       if (k >= 0) history.push([k + 1, esc(x.name), tt[k].played, tt[k].won, tt[k].points]);
     }
-    return `<p><a class="btn" href="#rankings">${esc(t('back'))}</a></p><h1>${esc(team.name)}</h1><p>${esc(title)}</p>
+    return `<p><a class="btn" href="#rankings">${esc(t('back'))}</a></p><h1>${esc(team.name)}</h1>${playersHtml}<p>${esc(title)}</p>
 <div class="row">${copyBtn(copyText(title, list), `${t('copyAll')}: ${team.name}`, t('copyAll'))}</div>${statList(team.name, list)}
 <h2>${esc(t('history'))}</h2>${table(`${team.name}: ${t('history')}`, [t('rank'), t('tournament'), t('mt'), t('won'), t('pts')], history)}
 <h2>${esc(t('matches'))}</h2>${ms.filter(m => m.teamIds.includes(id)).map(m => matchCard(m, teams)).join('') || `<p>${esc(t('none'))}</p>`}`;
@@ -166,9 +170,10 @@ ${win ? `<p class="card"><strong>${esc(t('champion'))}: ${esc(tname(teams, win))
 <h2>${esc(t('schedule'))}</h2>${items ? `<ul class="ranks">${items}</ul>` : `<p>${esc(t('none'))}</p>`}
 <h2>${esc(t('squads'))}</h2>${squads.map(q => `<h3>${esc(tname(teams, q.teamId))}</h3><ul>${q.players.map(pl => `<li>${esc(pl.name)}${pl.id === q.captain ? ` (${esc(t('captain'))})` : ''}</li>`).join('')}</ul>`).join('') || `<p>${esc(t('none'))}</p>`}`;
   },
-  async matches(id) {
-    const ms = await loadMatches(), teams = await loadTeams();
-    return `<h1>${esc(t('matches'))}</h1>${ms.map(m => matchCard(m, teams, can('match'))).join('') || `<p>${esc(t('none'))}</p>`}`;
+  async matches() {
+    const all = await loadMatches(true), teams = await loadTeams(), staff = canC('match');
+    const waiting = staff ? all.filter(m => m.status === 'pending') : [];
+    return `<h1>${esc(t('matches'))}</h1>${waiting.length ? `<h2>${esc(L('Waiting for second check', 'दूसरी जाँच के इंतज़ार में'))}</h2>${waiting.map(m => matchCard(m, teams, true) + (owner || m.by !== uid() ? `<div class="row">${btn('confirmMatch', L('Correct, add to rankings', 'सही है, रैंकिंग में जोड़ें'), { id: m.id }, 'go', `${L('Confirm match', 'मैच पक्का करें')} ${m.id}`)}</div>` : `<p class="note">${esc(L('Another match committee member must confirm it.', 'मैच कमेटी का दूसरा सदस्य इसे पक्का करेगा।'))}</p>`)).join('')}<h2>${esc(t('matches'))}</h2>` : ''}${all.filter(m => m.status !== 'pending').map(m => matchCard(m, teams, staff)).join('') || `<p>${esc(t('none'))}</p>`}`;
   },
   async match(id) {
     const m = await store.get('matches', id), teams = await loadTeams();
@@ -180,75 +185,13 @@ ${win ? `<p class="card"><strong>${esc(t('champion'))}: ${esc(tname(teams, win))
         table(`${inn.team}: ${t('bowling')}`, ['#', t('player'), t('overs'), t('runs'), t('wkts')],
           inn.bowl.map((b, i) => [i + 1, esc(b.name), `${Math.floor(b.balls / 6)}.${b.balls % 6}`, b.runs, b.wkts]))).join('');
   },
-  async teams() {
-    const teams = (await loadTeams()).filter(x => x.status === 'approved'), players = await store.list('players');
-    return `<h1>${esc(t('teams'))}</h1>` + (teams.map(x => card(x.name, `<p>${esc(t('md'))}: ${esc(x.mdName)}<br><span class="note">ID ${esc(x.id)}</span></p><h3>${esc(t('players'))}</h3><ul>${players.filter(p => p.teamId === x.id).map(p => `<li>${esc(p.name)}</li>`).join('') || `<li>${esc(t('none'))}</li>`}</ul>`)).join('') || `<p>${esc(t('none'))}</p>`);
-  },
-  async board() {
-    const roles = await store.list('roles'), teams = (await loadTeams()).filter(x => x.status === 'approved');
-    const group = (title, list) => card(title, `<ul>${list.map(x => `<li>${esc(x)}</li>`).join('') || `<li>${esc(t('none'))}</li>`}</ul>`);
-    return `<h1>${esc(t('board'))}</h1>` + group(t('president'), roles.filter(r => r.president).map(r => r.name)) +
-      group(t('md'), teams.map(x => `${x.mdName} (${x.name})`)) +
-      group(t('pMatch'), roles.filter(r => r.match).map(r => r.name)) + group(t('pTeam'), roles.filter(r => r.team).map(r => r.name));
-  },
-  async me() {
-    if (!user) return `<h1>${esc(t('me'))}</h1><p>${esc(t('needSign'))}</p>`;
-    const req = await store.get('requests', user.uid);
-    let body = '';
-    if (req) body += `<p><strong>${esc(t(req.stage === 'removal' ? 's_removal' : 's_' + req.stage))}</strong><br>ID ${esc(req.playerId)}</p>`;
-    if (req?.stage === 'member') {
-      const me = playerStats(await loadMatches()).find(p => p.id === req.playerId);
-      if (me) body += `<ul><li>${esc(t('mt'))}: ${me.matches}</li><li>${esc(t('runs'))}: ${me.runs}</li><li>${esc(t('wkts'))}: ${me.wkts}</li><li>${esc(t('pts'))}: ${me.points}</li></ul>`;
-    }
-    if (!req || ['rejected', 'removed'].includes(req.stage)) {
-      const teams = (await loadTeams()).filter(x => x.status === 'approved');
-      body += `<form data-form="register"><h2>${esc(t('register'))}</h2>
-<label for="rName">${esc(t('fullName'))}</label><input id="rName" name="name" required maxlength="60" value="${esc(user.name)}">
-<label for="rId">${esc(t('playerId'))}</label><input id="rId" name="playerId" required maxlength="40" autocapitalize="off" autocomplete="off" spellcheck="false">
-<label for="rTeam">${esc(t('chooseTeam'))}</label><select id="rTeam" name="teamId" required>${opt('', '-', '')}${teams.map(x => opt(x.id, x.name)).join('')}</select>
-<label for="rAbout">${esc(t('about'))}</label><textarea id="rAbout" name="about" maxlength="500"></textarea>
-<div class="row"><button class="go">${esc(t('submit'))}</button></div></form>`;
-    }
-    return `<h1>${esc(t('me'))}</h1><p>${esc(user.name)}<br><span class="note">${esc(user.email)}</span></p>${body}`;
-  },
+  ...gov.pages,
   async manage() {
-    if (!user || !(admin() || can('match') || can('team') || can('md'))) return `<h1>${esc(t('manage'))}</h1><p>${esc(t('noAccess'))}</p>`;
-    let out = `<h1>${esc(t('manage'))}</h1>`;
+    let out = await gov.pages.manage();
+    if (!user || !isStaff()) return out;
     const teams = await loadTeams();
-    const reqLine = (r, ok, no) => `<li><strong>${esc(r.name)}</strong>, ID ${esc(r.playerId)}, ${esc(tname(teams, r.teamId))}${r.about ? `<br>${esc(r.about)}` : ''}<div class="row">${ok}${no}</div></li>`;
-    const act = (r, to, label, cls) => btn('stage', label, { id: r.id, to }, cls, `${label}: ${r.name}`);
-    if (can('md')) {
-      const mine = teams.filter(x => x.mdUid === user.uid);
-      let body = '';
-      for (const team of mine) {
-        body += `<h3>${esc(team.name)}${team.status === 'approved' ? '' : ` (${esc(t('pending'))})`}</h3>`;
-        const rs = await store.list('requests', 'teamId', team.id);
-        body += `<ul>${rs.filter(r => r.stage === 'md').map(r => reqLine(r, act(r, 'committee', t('approve'), 'go'), act(r, 'rejected', t('reject'), 'bad'))).join('')}
-${rs.filter(r => r.stage === 'member').map(r => reqLine(r, act(r, 'removal', t('askRemove'), 'bad'), '')).join('')}</ul>`;
-      }
-      body += `<form data-form="team"><label for="tn">${esc(t('teamName'))}</label><input id="tn" name="name" required maxlength="40"><label for="tco">${esc(t('country'))}</label><input id="tco" name="country" required maxlength="40"><div class="row"><button class="go">${esc(t('createTeam'))}</button></div></form>`;
-      out += card(t('myTeam'), body);
-    }
-    if (can('team')) {
-      const rs = await store.list('requests');
-      out += card(t('teamReq'), `<ul>${teams.filter(x => x.status === 'pending').map(x => `<li><strong>${esc(x.name)}</strong>, ${esc(t('md'))}: ${esc(x.mdName)}<div class="row">${btn('teamOk', t('approve'), { id: x.id }, 'go', `${t('approve')}: ${x.name}`)}${btn('teamNo', t('reject'), { id: x.id }, 'bad', `${t('reject')}: ${x.name}`)}</div></li>`).join('') || `<li>${esc(t('none'))}</li>`}</ul>`);
-      out += card(t('joinReq'), `<ul>${rs.filter(r => r.stage === 'committee').map(r => reqLine(r, act(r, 'member', t('approve'), 'go'), act(r, 'rejected', t('reject'), 'bad'))).join('')}
-${rs.filter(r => r.stage === 'removal').map(r => reqLine(r, act(r, 'removed', `${t('approve')} (${t('askRemove')})`, 'bad'), act(r, 'member', t('reject'), ''))).join('') || (rs.some(r => r.stage === 'committee') ? '' : `<li>${esc(t('none'))}</li>`)}</ul>`);
-    }
-    if (can('md') || can('team')) out += await squadTools(teams);
-    if (can('team')) out += card(t('country'), teams.filter(x => x.status === 'approved').map(x => `<form data-form="country" data-id="${esc(x.id)}"><label for="co-${esc(x.id)}">${esc(x.name)}: ${esc(t('country'))}</label><input id="co-${esc(x.id)}" name="country" maxlength="40" value="${esc(x.country || '')}"><div class="row"><button aria-label="${esc(`${t('save')}: ${x.name}`)}">${esc(t('save'))}</button></div></form>`).join('') || `<p>${esc(t('none'))}</p>`);
-    if (can('match')) out += await matchTools(teams) + await rulesTool();
-    if (admin()) {
-      const users = await store.list('users'), roles = await store.list('roles');
-      const forms = users.filter(u => owner || u.id !== user.uid).map(u => {
-        const r = roles.find(x => x.id === u.id) || {};
-        const box = (k, label) => `<label class="check"><input type="checkbox" name="${k}"${r[k] ? ' checked' : ''}> ${esc(t(label))}</label>`;
-        return `<form data-form="role" data-uid="${esc(u.id)}" data-name="${esc(u.name)}"><fieldset><legend>${esc(u.name)} (${esc(u.email)})</legend>${owner ? box('president', 'president') : ''}${box('md', 'md')}${box('match', 'pMatch')}${box('team', 'pTeam')}<div class="row"><button aria-label="${esc(`${t('save')}: ${u.name}`)}">${esc(t('save'))}</button></div></fieldset></form>`;
-      }).join('');
-      const logs = (await store.list('log')).sort((a, b) => b.at - a.at).slice(0, 50);
-      out += card(t('roles'), `<p class="note">${esc(t('rolesNote'))}</p>${forms}`);
-      out += card(t('logT'), `<ul>${logs.map(l => `<li>${esc(new Date(l.at).toLocaleString())}: ${esc(l.name)}, ${esc(l.what)}</li>`).join('') || `<li>${esc(t('none'))}</li>`}</ul>`);
-    }
+    if (myTeam() || canC('registration')) out += await squadTools(teams);
+    if (canC('match')) out += await matchTools(teams) + await rulesTool();
     return out;
   }
 };
@@ -264,7 +207,6 @@ async function rulesTool() {
 
 const fixturesOf = async tid => (await store.list('fixtures', 'tid', tid)).sort((a, b) => (a.round || 1) - (b.round || 1) || String(a.at).localeCompare(String(b.at)) || a.id.localeCompare(b.id));
 const fxName = (teams, f) => f.bye ? `${tname(teams, f.a)}: ${t('bye')}` : `${tname(teams, f.a)} v ${tname(teams, f.b)}`;
-const newId = prefix => prefix + Date.now().toString(36).toUpperCase() + Math.random().toString(36).slice(2, 6).toUpperCase();
 let manageTid = '';
 function download(name, data) {
   const a = document.createElement('a');
@@ -298,8 +240,8 @@ async function scheduleTools(teams) {
 <h3>${esc(t('backup'))}</h3><div class="row">${btn('backup', t('backup'), { id: x.id }, '', `${t('backup')}: ${x.name}`)}${btn('delTour', t('delTour'), { id: x.id }, 'bad', `${t('delTour')}: ${x.name}`)}</div>`);
 }
 async function squadTools(teams) {
-  const ts = (await store.list('tournaments')).filter(x => owner || !x.test), players = await store.list('players');
-  const mine = teams.filter(x => x.status === 'approved' && (can('team') || x.mdUid === user.uid));
+  const ts = (await store.list('tournaments')).filter(x => owner || !x.test), players = (await gov.members()).filter(m => m.status === 'member' && !suspended(m)).map(m => ({ id: m.gid, name: m.name, teamId: m.teamId }));
+  const mine = teams.filter(x => x.status === 'active' && (canC('registration') || x.mdUid === user.uid));
   let out = '';
   for (const x of ts) for (const team of mine.filter(k => x.teamIds.includes(k.id))) {
     const id = `${x.id}_${team.id}`, old = await store.get('squads', id);
@@ -312,9 +254,21 @@ ${list.map(p => `<label class="check"><input type="checkbox" name="p" value="${e
   return out ? card(t('squads'), `<p class="note">${esc(t('squadNote'))}</p>${out}`) : '';
 }
 
+async function warnings(m) {
+  const ms = await gov.members(), seen = new Map();
+  for (const i of m.innings) for (const p of [...i.bat, ...i.bowl]) seen.set(p.id, p.name);
+  const list = [];
+  for (const [gid, name] of seen) {
+    const x = ms.find(k => k.gid === gid);
+    if (!x) list.push(`${name}: ${L('not a registered member', 'register सदस्य नहीं')}`);
+    else if (x.status === 'banned') list.push(`${name}: ${L('banned', 'बैन')}`);
+    else if (suspended(x)) list.push(`${name}: ${L('suspended', 'निलंबित')}`);
+  }
+  return list.length ? `<p><strong>${esc(L('Warning', 'चेतावनी'))}</strong></p><ul>${list.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : '';
+}
 async function matchTools(teams) {
   const ts = (await store.list('tournaments')).filter(x => owner || !x.test);
-  const approved = teams.filter(x => x.status === 'approved');
+  const approved = teams.filter(x => x.status === 'active');
   let out = card(t('newT'), `<form data-form="tournament"><label for="nName">${esc(t('tName'))}</label><input id="nName" name="name" required maxlength="60">
 <label for="nFmt">${esc(t('format'))}</label><select id="nFmt" name="format">${['T10', 'OD', 'TEST'].map(f => opt(f, t(f))).join('')}</select>
 <label for="nType">${esc(t('ttype'))}</label><select id="nType" name="type">${['both', 'league', 'knockout'].map(k => opt(k, t('ty_' + k))).join('')}</select>
@@ -327,7 +281,7 @@ ${owner ? `<label class="check"><input type="checkbox" name="test"> ${esc(t('tes
     const choices = tour.teamIds.map(id => ({ id, name: tname(teams, id) }));
     const expect = { T10: 10, OD: 18, TEST: 50 }[tour.format];
     body += `<form data-form="saveMatch"><h3 id="checkH" tabindex="-1">${esc(t('check'))}</h3>
-<ul>${m.innings.map(i => `<li>${esc(i.team)}: ${i.runs}/${i.wkts}</li>`).join('')}</ul><p>${esc(m.result)} ${esc(m.playedOn)}</p>
+<ul>${m.innings.map(i => `<li>${esc(i.team)}: ${i.runs}/${i.wkts}</li>`).join('')}</ul>${await warnings(m)}<p>${esc(m.result)} ${esc(m.playedOn)}</p>
 ${m.overs !== expect ? `<p><strong>${esc(t('oversWarn'))}</strong></p>` : ''}
 ${m.teamNames.map((n, i) => `<label for="ct${i}">${esc(t('csvTeam'))} "${esc(n)}" = ${esc(t('team'))}</label><select id="ct${i}" name="team${i}" required>${opt('', '-', '')}${choices.map(c => opt(c.id, c.name, choices.find(k => k.name.toLowerCase() === n.toLowerCase())?.id)).join('')}</select>`).join('')}
 <label for="sg">${esc(t('stage'))}</label><select id="sg" name="stage">${tour.stages.map(s => opt(s, s)).join('')}</select>
@@ -337,10 +291,21 @@ ${m.outcome === 'unknown' ? `<label for="rs">${esc(t('resultL'))}</label><select
   return out + await scheduleTools(teams) + card(t('upload'), body);
 }
 
+async function refresh() {
+  S.me = await store.get('members', user.uid);
+  const { id, ...board } = (await store.get('meta', 'board')) || {};
+  S.board = { ...emptyBoard(), ...board };
+}
+S.board = emptyBoard();
 let seq = 0;
 async function render(focus) {
   const [route, arg] = (location.hash.slice(1) || 'home').split('/');
-  const page = pages[route] ? route : 'home', mine = ++seq;
+  let page = pages[route] ? route : 'home';
+  const mine = ++seq;
+  if (user) await refresh();
+  // Bina sign-in kuch nahi; non-member sirf constitution aur apna form.
+  if (!user) page = page === 'constitution' || page === 'me' ? page : 'home';
+  else if (!isMember() && !['home', 'constitution', 'me'].includes(page)) page = 'me';
   const keep = document.activeElement?.id;
   chrome(['player', 'team'].includes(page) ? 'rankings' : page === 'tournament' ? 'tournaments' : page);
   copies = [];
@@ -356,26 +321,24 @@ async function render(focus) {
   else if (focus === 'action') $('#main').focus();
 }
 
-async function write(ops, what) {
-  await store.batch(what ? [...ops, log(what)] : ops);
-  say(t('done'));
-}
 const fail = e => { console.error(e); say(t(e.code === 'permission-denied' ? 'denied' : 'failed')); };
 
 document.addEventListener('click', async e => {
   if (e.target.id === 'skip') { e.preventDefault(); $('#main').focus(); return; }
+  const jump = e.target.closest('a[data-jump]');
+  if (jump) { e.preventDefault(); document.getElementById(jump.dataset.jump)?.focus(); return; }
   const b = e.target.closest('button[data-act]');
   if (!b) return;
-  const { act, id, to } = b.dataset;
+  const { act, id } = b.dataset;
   try {
     if (act === 'signin') return await store.signIn();
     if (act === 'signout') return await store.signOut();
     if (act === 'copy') return await copy(copies[b.dataset.i]);
     if (act === 'backup') { await backup(id); return say(t('backedUp')); }
-    if (['teamNo', 'delMatch', 'delFixture', 'delTour'].includes(act) || ['removed', 'rejected'].includes(to)) if (!confirm(t('sure'))) return;
+    if (['delMatch', 'delFixture', 'delTour', 'ownerDrop', 'declare'].includes(act)) if (!confirm(t('sure'))) return;
     b.disabled = true;
-    if (act === 'teamOk') await write([['update', 'teams', id, { status: 'approved' }]], `team approved ${id}`);
-    if (act === 'teamNo') await write([['del', 'teams', id]], `team rejected ${id}`);
+    if (gov.actions[act]) await gov.actions[act](b.dataset);
+    if (act === 'confirmMatch') await write([['update', 'matches', id, { status: 'final', confirmedBy: uid() }]], `match confirmed ${id}`);
     if (act === 'delMatch') { download(`WHCC match ${id}`, await store.get('matches', id)); await write([['del', 'matches', id]], `match deleted ${id}`); }
     if (act === 'delFixture') await write([['del', 'fixtures', id]], `fixture deleted ${id}`);
     if (act === 'delTour') {
@@ -389,15 +352,6 @@ document.addEventListener('click', async e => {
       const next = nextRound(x.type || 'league', x.teamIds, await fixturesOf(id), ms, teamTable(ms.filter(m => !isKO(m.stage)), await rulesFor(id)));
       if (next.why) { b.disabled = false; return say(t(next.why)); }
       await write(next.list.map(f => ['set', 'fixtures', newId('F'), { ...f, tid: id }]), `schedule made ${id}`);
-    }
-    if (act === 'stage') {
-      const r = await store.get('requests', id);
-      const taken = to === 'member' && await store.get('players', r.playerId);
-      if (taken && taken.uid !== id) { b.disabled = false; return say(t('denied')); }
-      const ops = [['update', 'requests', id, { stage: to }]];
-      if (to === 'member' && r.stage === 'committee') ops.push(['create', 'players', r.playerId, { uid: id, name: r.name, teamId: r.teamId }]);
-      if (to === 'removed') ops.push(['del', 'players', r.playerId]);
-      await write(ops, `player ${r.name}: ${to}`);
     }
     await render('action');
   } catch (err) { b.disabled = false; fail(err); }
@@ -420,15 +374,13 @@ document.addEventListener('submit', async e => {
   e.preventDefault();
   const f = e.target, d = new FormData(f), kind = f.dataset.form;
   const val = k => String(d.get(k) || '').trim();
-  const button = f.querySelector('button'); button.disabled = true;
+  const pressed = e.submitter?.value || '';
+  if (['force', 'kill'].includes(pressed) && !confirm(t('sure'))) return;
+  const button = e.submitter || f.querySelector('button'); button.disabled = true;
   let focus = 'action';
   try {
-    if (kind === 'register') {
-      if (!/^[A-Za-z0-9]{4,40}$/.test(val('playerId'))) { say(t('idBad')); button.disabled = false; return; }
-      await write([['set', 'requests', user.uid, { name: val('name'), email: user.email, playerId: val('playerId'), teamId: val('teamId'), about: val('about'), stage: 'md' }]]);
-    } else if (kind === 'team') {
-      const id = 'T' + Math.random().toString(36).slice(2, 8).toUpperCase();
-      await write([['set', 'teams', id, { name: val('name'), country: val('country'), mdUid: user.uid, mdName: user.name, status: 'pending' }]], `team created ${val('name')}`);
+    if (gov.forms[kind]) {
+      if (await gov.forms[kind]({ f, d, val, pressed }) === false) { button.disabled = false; return; }
     } else if (kind === 'fixtureTime') {
       await write([['update', 'fixtures', f.dataset.id, { at: val('at'), venue: val('venue') }]], `fixture time set ${f.dataset.id}`);
     } else if (kind === 'fixture') {
@@ -441,17 +393,8 @@ document.addEventListener('submit', async e => {
       if (players.length < 2 || players.length > 15 || !players.some(k => k.id === val('captain'))) { say(t('squadBad')); button.disabled = false; return; }
       const { tid, team } = f.dataset;
       await write([['set', 'squads', `${tid}_${team}`, { tid, teamId: team, players, captain: val('captain') }]], `squad saved ${tid} ${team}`);
-    } else if (kind === 'country') {
-      await write([['update', 'teams', f.dataset.id, { country: val('country') }]], `country set ${f.dataset.id}`);
     } else if (kind === 'rules') {
       await write([['set', 'settings', ruleTarget, Object.fromEntries(RULE_KEYS.map(k => [k, Number(val(k))]))]], `point rules changed ${ruleTarget}`);
-    } else if (kind === 'role') {
-      const uid = f.dataset.uid, old = await store.get('roles', uid);
-      const data = { name: f.dataset.name, md: d.has('md'), match: d.has('match'), team: d.has('team'), president: owner ? d.has('president') : !!old?.president };
-      const ops = [['set', 'roles', uid, data]];
-      // Ek hi President: purane se power apne aap hat jati hai.
-      if (owner && data.president) for (const r of await store.list('roles', 'president', true)) if (r.id !== uid) ops.push(['update', 'roles', r.id, { president: false }]);
-      await write(ops, `roles changed for ${data.name}`);
     } else if (kind === 'tournament') {
       const teamIds = d.getAll('team'), type = val('type');
       if (teamIds.length < 2) { say(t('twoTeams')); button.disabled = false; return; }
@@ -470,7 +413,7 @@ document.addEventListener('submit', async e => {
       if (pick) { if (pick === '0' || pick === '1') { m.outcome = 'win'; m.winner = m.teamNames[+pick]; } else m.outcome = pick; }
       const id = await matchId(m);
       if (await store.get('matches', id)) { say(t('dup')); button.disabled = false; return; }
-      await write([['create', 'matches', id, { ...m, teamIds, stage: val('stage'), tournamentId: tour.id, tournamentName: tour.name, format: tour.format, test: tour.test, uploadedAt: Date.now() }]], `match uploaded ${id}`);
+      await write([['create', 'matches', id, { ...m, teamIds, stage: val('stage'), tournamentId: tour.id, tournamentName: tour.name, format: tour.format, test: tour.test, uploadedAt: Date.now(), status: 'pending', by: uid() }]], `match uploaded ${id}`);
       draft = null;
     }
     await render(focus);
@@ -481,15 +424,11 @@ window.addEventListener('hashchange', () => render('page'));
 
 (async () => {
   try {
-    store = await createStore();
+    store = S.store = await createStore();
     await store.init(async u => {
       try {
-        user = u; owner = false; role = {}; showTest = false; draft = null;
-        if (u) {
-          owner = await store.isOwner();
-          await store.batch([['set', 'users', u.uid, { name: u.name, email: u.email }]]);
-          role = (await store.get('roles', u.uid)) || {};
-        }
+        user = S.user = u; owner = S.owner = false; S.me = null; S.board = emptyBoard(); showTest = false; draft = null;
+        if (u) owner = S.owner = await store.isOwner();
         if (DEMO) $('#status').textContent = t('demo');
         await render();
       } catch (e) { fail(e); await render(); }

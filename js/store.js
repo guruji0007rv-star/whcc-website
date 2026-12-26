@@ -5,17 +5,12 @@ export const DEMO = !firebaseConfig.apiKey;
 const V = 'https://www.gstatic.com/firebasejs/13.5.1/';
 
 function demoStore() {
-  const KEY = 'whcc-demo-v1';
+  const KEY = 'whcc-demo-v2';
   let db = {}, who = null, listener = () => {};
   try { db = JSON.parse(localStorage.getItem(KEY)) || {}; who = localStorage.getItem(KEY + '-who'); } catch {}
   const save = () => { try { localStorage.setItem(KEY, JSON.stringify(db)); } catch {} };
-  const people = {
-    owner: { uid: 'owner', name: 'Demo Owner', email: 'owner@demo' },
-    president: { uid: 'president', name: 'Demo President', email: 'president@demo' },
-    member1: { uid: 'member1', name: 'Demo Committee', email: 'committee@demo' },
-    md1: { uid: 'md1', name: 'Demo MD', email: 'md@demo' },
-    player1: { uid: 'player1', name: 'Demo Player', email: 'player@demo' }
-  };
+  const people = Object.fromEntries([['owner', 'Demo Owner'], ['asha', 'Demo Asha'], ['bala', 'Demo Bala'], ['chand', 'Demo Chand'], ['dev', 'Demo Dev'], ['esha', 'Demo Esha']]
+    .map(([uid, name]) => [uid, { uid, name, email: `${uid}@demo` }]));
   const emit = () => listener(people[who] || null);
   return {
     people,

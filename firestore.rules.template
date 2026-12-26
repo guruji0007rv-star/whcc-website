@@ -2,103 +2,295 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
     function signed() { return request.auth != null; }
+    function me() { return request.auth.uid; }
     function owner() { return signed() && request.auth.token.email_verified == true && request.auth.token.email == '__OWNER_EMAIL__'; }
-    function roleDoc() { return /databases/$(database)/documents/roles/$(request.auth.uid); }
-    function has(p) { return owner() || (signed() && exists(roleDoc()) && get(roleDoc()).data.get(p, false) == true); }
-    function admin() { return has('president'); }
-    function team(id) { return get(/databases/$(database)/documents/teams/$(id)).data; }
-    function reqAfter(uid) { return getAfter(/databases/$(database)/documents/requests/$(uid)).data; }
-    function onlyStage() { return request.resource.data.diff(resource.data).affectedKeys().hasOnly(['stage']); }
-    function move(a, b) { return resource.data.stage == a && request.resource.data.stage == b && onlyStage(); }
+    function at(c, id) { return /databases/$(database)/documents/$(c)/$(id); }
+    function now() { return request.time.toMillis(); }
+    function board() { return get(at('meta', 'board')).data; }
+    function mds() { return board().mds; }
+    function isMd() { return signed() && me() in mds(); }
+    function inC(c) { return signed() && me() in board()[c]; }
+    function pres() { return signed() && (board().president == me() || (board().president == '' && board().vp == me())); }
+    function staff() { return inC('registration') || inC('match') || inC('complaint') || inC('constitution') || isMd() || pres(); }
+    function isMemberId(u) { return exists(at('members', u)) && get(at('members', u)).data.status == 'member'; }
+    function member() { return signed() && isMemberId(me()); }
 
-    match /ownercheck/{id} { allow read: if owner(); }
+    // Owner: testing aur shuruaat ke liye poori power.
+    match /{document=**} { allow read, write: if owner(); }
 
-    match /users/{uid} {
-      allow read: if admin() || (signed() && request.auth.uid == uid);
-      allow create, update: if signed() && request.auth.uid == uid
-        && request.resource.data.keys().hasOnly(['name', 'email'])
-        && request.resource.data.email == request.auth.token.email;
+    match /meta/{id} {
+      allow read: if signed();
+      // Board sirf manzoor request ya chunav ke nateeje se badalta hai.
+      allow update: if id == 'board' && boardByRequest();
+      allow update: if id == 'board' && boardByElection();
+    }
+    function only(keys) { return request.resource.data.diff(resource.data).affectedKeys().hasOnly(keys); }
+    function boardByElection() {
+      let e = get(at('elections', request.resource.data.via)).data;
+      return inC('registration') && !e.declared && e.ends < now() && request.resource.data.president in e.candidates
+        && only(['president', 'presidentEnds', 'via']) && request.resource.data.presidentEnds < now() + 8000000000;
+    }
+    // "fin": isi batch mein request open se done hui hai.
+    function fin(pid) { return get(at('proposals', pid)).data.status == 'open' && getAfter(at('proposals', pid)).data.status == 'done'; }
+    function req(pid) { return getAfter(at('proposals', pid)).data; }
+    function boardByRequest() {
+      let pid = request.resource.data.via;
+      let p = req(pid);
+      return fin(pid) && (boardCommittee(p) || boardMds(p) || boardPosts(p));
+    }
+    function boardCommittee(p) {
+      let old = resource.data[p.data.committee];
+      let next = request.resource.data[p.data.committee];
+      return p.type == 'committee' && only([p.data.committee, 'via']) && (
+        (p.data.op == 'add' && next.hasAll(old) && next.size() == old.size() + 1 && p.data.uid in next && next.size() <= 3)
+        || (p.data.op == 'remove' && old.hasAll(next) && next.size() == old.size() - 1 && !(p.data.uid in next)));
+    }
+    function boardMds(p) {
+      let d = request.resource.data.mds.diff(resource.data.mds);
+      return only(['mds', 'via']) && d.changedKeys().size() == 0 && (
+        (p.type == 'teamAdd' && d.addedKeys().hasOnly([p.data.mdUid]) && d.removedKeys().size() == 0 && request.resource.data.mds[p.data.mdUid] == p.team)
+        || (p.type == 'teamClose' && d.addedKeys().size() == 0 && d.removedKeys().size() <= 1 && !(p.team in request.resource.data.mds.values()))
+        || (p.type == 'mdChange' && d.addedKeys().hasOnly([p.data.mdUid]) && d.removedKeys().hasOnly([get(at('teams', p.team)).data.mdUid]) && request.resource.data.mds[p.data.mdUid] == p.team));
+    }
+    function boardPosts(p) {
+      return (p.type == 'vp' && only(['vp', 'vpEnds', 'via']) && request.resource.data.vp == p.data.uid && request.resource.data.vpEnds < now() + 8000000000)
+        || (p.type == 'removeOfficer' && p.data.office == 'president' && only(['president', 'presidentEnds', 'via']) && request.resource.data.president == '')
+        || (p.type == 'removeOfficer' && p.data.office == 'vp' && only(['vp', 'vpEnds', 'via']) && request.resource.data.vp == '');
     }
 
-    match /roles/{uid} {
-      allow read: if true;
-      allow write: if owner();
-      // President: doosron ko committee/MD power de-le sakta hai; khud ko nahi.
-      allow create: if admin() && uid != request.auth.uid && request.resource.data.president == false;
-      allow update: if admin() && uid != request.auth.uid
-        && resource.data.president == false && request.resource.data.president == false;
+    match /members/{id} {
+      allow get: if signed() && (id == me() || member());
+      allow list: if member();
+      allow create: if memberNew(id);
+      allow update: if only(['position']) && isMd() && mds()[me()] == resource.data.teamId;
+      allow update: if only(['teamId', 'position', 'status', 'until', 'via']) && memberByRequest(id);
+    }
+    function memberNew(id) {
+      let pid = request.resource.data.via;
+      let p = req(pid);
+      let n = request.resource.data;
+      return fin(pid) && p.type == 'membership' && p.subject == id && n.status == 'member' && n.teamId == ''
+        && n.name == p.subjectName && n.gid == p.data.gid && getAfter(at('gamers', n.gid)).data.uid == id;
+    }
+    function memberByRequest(id) {
+      let pid = request.resource.data.via;
+      let p = req(pid);
+      let n = request.resource.data;
+      let o = resource.data;
+      let same = n.status == o.status && n.until == o.until;
+      return fin(pid) && (
+        (p.type == 'join' && p.subject == id && n.teamId == p.team && same)
+        || (p.type == 'resign' && p.subject == id && n.teamId == '' && same)
+        || (p.type == 'discipline' && p.subject == id && (
+             (p.data.action == 'suspend' && n.until == p.data.until && n.teamId == o.teamId && n.status == o.status)
+             || (p.data.action == 'remove' && n.teamId == '' && same)
+             || (p.data.action == 'ban' && n.teamId == '' && n.status == 'banned')))
+        || (p.type == 'appeal' && p.subject == id && n.status == 'member' && n.teamId == o.teamId)
+        || (p.type == 'teamClose' && o.teamId == p.team && n.teamId == '' && same)
+        || ((p.type == 'teamAdd' || p.type == 'mdChange') && p.data.mdUid == id && n.teamId == p.team && n.status == 'member'));
+    }
+
+    // Niji jaankari.
+    match /private/{id} {
+      allow get: if signed() && (id == me() || pres() || inC('registration')
+        || (isMd() && exists(at('members', id)) && get(at('members', id)).data.teamId == mds()[me()]));
+      allow create, update: if signed() && id == me() && !exists(at('members', id))
+        && request.resource.data.email == request.auth.token.email;
+    }
+    match /gamers/{gid} {
+      allow get: if signed();
+      allow create: if signed() && request.resource.data.uid == me();
+      allow update: if signed() && resource.data.uid == me() && request.resource.data.uid == me();
+      allow delete: if inC('registration');
     }
 
     match /teams/{id} {
-      allow read: if true;
-      allow create: if has('md') && request.resource.data.mdUid == request.auth.uid
-        && request.resource.data.status == 'pending';
-      allow update, delete: if has('team');
+      allow read: if member();
+      allow create: if teamNew(id);
+      allow update: if teamByRequest(id);
+    }
+    function teamNew(id) {
+      let pid = request.resource.data.via;
+      let p = req(pid);
+      let n = request.resource.data;
+      return fin(pid) && p.type == 'teamAdd' && p.team == id && n.status == 'active' && n.name == p.data.name && n.country == p.data.country
+        && n.mdUid == p.data.mdUid && n.mdName == p.data.mdName && !(n.mdUid in mds()) && isMemberId(n.mdUid);
+    }
+    function teamByRequest(id) {
+      let pid = request.resource.data.via;
+      let p = req(pid);
+      let n = request.resource.data;
+      return fin(pid) && p.team == id && (
+        (p.type == 'teamClose' && only(['status', 'via']) && n.status == 'closed')
+        || (p.type == 'mdChange' && only(['mdUid', 'mdName', 'via']) && n.mdUid == p.data.mdUid && !(n.mdUid in mds()) && isMemberId(n.mdUid)));
     }
 
-    match /requests/{uid} {
-      allow read: if signed() && (request.auth.uid == uid || has('team')
-        || (resource != null && team(resource.data.teamId).mdUid == request.auth.uid));
-      allow write: if owner();
-      allow create: if signed() && request.auth.uid == uid && request.resource.data.stage == 'md'
-        && request.resource.data.email == request.auth.token.email
-        && team(request.resource.data.teamId).status == 'approved';
-      allow update: if signed() && (
-        (request.auth.uid == uid && resource.data.stage in ['md', 'rejected', 'removed']
-          && request.resource.data.stage == 'md'
-          && request.resource.data.email == request.auth.token.email
-          && team(request.resource.data.teamId).status == 'approved')
-        || (team(resource.data.teamId).mdUid == request.auth.uid
-          && (move('md', 'committee') || move('md', 'rejected') || move('member', 'removal')))
-        || (has('team') && (move('committee', 'member') || move('committee', 'rejected')
-          || move('removal', 'removed') || move('removal', 'member')))
-      );
+    match /proposals/{id} {
+      allow get: if signed() && resource == null;
+      allow read: if signed() && (resource.data.by == me() || resource.data.subject == me() || staff());
+      allow create: if canSend(id);
+      allow update: if resource.data.status != 'open' && resource.data.type != 'appeal' && canSend(id);
+      allow update: if resource.data.status == 'open' && regVote();
+      allow update: if resource.data.status == 'open' && oneDecides();
+      allow update: if resource.data.status == 'open' && mdsVote();
+      allow update: if resource.data.status == 'open' && resource.data.subject == me() && only(['reply']);
+    }
+    function first(t) { return t in ['committee', 'mdChange', 'vp', 'removeOfficer', 'article'] ? 'mds' : 'reg'; }
+    function canSend(id) {
+      let n = request.resource.data;
+      return signed() && n.by == me() && n.status == 'open' && n.stage == first(n.type)
+        && n.no.size() == 0 && n.mdYes.size() == 0 && n.mdNo.size() == 0
+        && (n.type in ['teamAdd', 'teamClose'] ? n.yes.keys().hasOnly([me()]) : n.yes.size() == 0)
+        && (sendOwn(id) || sendTeam(id) || sendBoard());
+    }
+    function sendOwn(id) {
+      let n = request.resource.data;
+      return n.type in ['membership', 'join', 'resign', 'appeal'] && id == n.type + '_' + me() && n.subject == me() && (
+        (n.type == 'membership' && !exists(at('members', me()))
+          && n.data.gid == getAfter(at('private', me())).data.gid && n.subjectName == getAfter(at('private', me())).data.name)
+        || (n.type == 'join' && member() && get(at('members', me())).data.teamId == '' && get(at('members', me())).data.until < now()
+          && n.subjectName == get(at('members', me())).data.name && get(at('teams', n.team)).data.status == 'active')
+        || (n.type == 'resign' && member() && n.team != '' && get(at('members', me())).data.teamId == n.team
+          && n.subjectName == get(at('members', me())).data.name && !(me() in mds()))
+        || (n.type == 'appeal' && get(at('members', me())).data.status == 'banned'));
+    }
+    function sendTeam(id) {
+      let n = request.resource.data;
+      return (n.type == 'discipline' && isMd() && id == 'discipline_' + n.subject && n.team == mds()[me()]
+          && get(at('members', n.subject)).data.teamId == n.team && n.subjectName == get(at('members', n.subject)).data.name
+          && n.data.action in ['suspend', 'remove', 'ban'])
+        || (n.type == 'teamAdd' && inC('registration') && !exists(at('teams', n.team)))
+        || (n.type == 'teamClose' && inC('registration'));
+    }
+    function sendBoard() {
+      let n = request.resource.data;
+      return (n.type == 'committee' && pres() && n.subject == n.data.uid && n.data.committee in ['registration', 'match', 'complaint', 'constitution'] && n.data.op in ['add', 'remove'])
+        || (n.type == 'mdChange' && pres() && n.subject == n.data.mdUid && isMemberId(n.data.mdUid))
+        || (n.type == 'vp' && isMd() && n.data.uid in mds())
+        || (n.type == 'removeOfficer' && isMd() && n.data.office in ['president', 'vp'])
+        || (n.type == 'article' && inC('constitution') && n.ends > now() && n.ends < now() + 700000000);
+    }
+    function addedMe(k) {
+      let d = request.resource.data[k].diff(resource.data[k]);
+      return d.addedKeys().hasOnly([me()]) && d.addedKeys().size() == 1 && d.changedKeys().size() == 0 && d.removedKeys().size() == 0;
+    }
+    function moved(stage) {
+      let n = request.resource.data;
+      return stage == 'done' ? n.status == 'done' && n.stage == resource.data.stage : n.status == 'open' && n.stage == stage;
+    }
+    function stayed() { return request.resource.data.status == 'open' && request.resource.data.stage == resource.data.stage; }
+    function regNext(t) { return t == 'membership' ? 'done' : (t == 'join' ? 'md' : 'pres'); }
+    function regVote() {
+      let r = resource.data;
+      let n = request.resource.data;
+      return r.stage == 'reg' && inC('registration') && r.subject != me() && !(me() in r.yes) && !(me() in r.no)
+        && only(['yes', 'no', 'stage', 'status', 'note'])
+        && ((addedMe('yes') && n.no == r.no && (n.yes.size() >= 2 ? moved(regNext(r.type)) : stayed()))
+          || (addedMe('no') && n.yes == r.yes && n.stage == r.stage && n.status == (n.no.size() >= 2 ? 'rejected' : 'open')));
+    }
+    function oneDecides() {
+      let r = resource.data;
+      let n = request.resource.data;
+      let choosingMd = r.type == 'teamAdd' && r.stage == 'pres' && n.data.diff(r.data).affectedKeys().hasOnly(['mdUid', 'mdName']);
+      return r.subject != me() && ((r.stage == 'pres' && pres()) || (r.stage == 'md' && isMd() && mds()[me()] == r.team))
+        && only(['stage', 'status', 'note', 'data']) && (n.data == r.data || choosingMd)
+        && n.stage == r.stage && n.status in ['done', 'rejected'];
+    }
+    function mdsNeed(t) {
+      let c = mds().size();
+      return t == 'vp' ? c / 2 + 1 : (t == 'removeOfficer' ? (c * 2 + 2) / 3 : (c < 8 ? c : 8));
+    }
+    function mdsVote() {
+      let r = resource.data;
+      let n = request.resource.data;
+      return r.stage == 'mds' && isMd() && r.subject != me() && !(me() in r.mdYes) && !(me() in r.mdNo)
+        && (r.ends == 0 || now() < r.ends) && only(['mdYes', 'mdNo', 'stage', 'status', 'note'])
+        && ((addedMe('mdYes') && n.mdNo == r.mdNo && (n.mdYes.size() >= mdsNeed(r.type) ? moved(r.type == 'article' ? 'pres' : 'done') : stayed()))
+          || (addedMe('mdNo') && n.mdYes == r.mdYes && n.stage == r.stage && n.status == (n.mdNo.size() > mds().size() - mdsNeed(r.type) ? 'rejected' : 'open')));
     }
 
-    match /players/{pid} {
-      allow read: if true;
-      allow write: if owner();
-      allow create: if has('team')
-        && reqAfter(request.resource.data.uid).stage == 'member'
-        && reqAfter(request.resource.data.uid).playerId == pid;
-      allow delete: if has('team') && reqAfter(resource.data.uid).stage == 'removed';
+    match /constitution/{id} {
+      allow read: if signed();
+      allow create, update: if articleByRequest(id);
+    }
+    function articleByRequest(id) {
+      let pid = request.resource.data.via;
+      let p = req(pid);
+      let n = request.resource.data;
+      return fin(pid) && p.type == 'article' && p.data.artId == id && n.titleEn == p.data.titleEn && n.bodyEn == p.data.bodyEn
+        && n.titleHi == p.data.titleHi && n.bodyHi == p.data.bodyHi && n.removed == (p.data.op == 'remove');
+    }
+
+    match /complaints/{id} {
+      allow read: if signed() && (resource.data.by == me() || pres()
+        || (inC('complaint') && resource.data.kind == 'normal'));
+      allow create: if member() && request.resource.data.by == me() && request.resource.data.yes.size() == 0
+        && request.resource.data.decision == ''
+        && request.resource.data.stage == (request.resource.data.kind == 'officer' ? 'pres' : 'committee');
+      allow update: if resource.data.stage == 'committee' && inC('complaint') && resource.data.againstUid != me()
+        && only(['yes', 'suggestion', 'stage']) && addedMe('yes')
+        && request.resource.data.stage == (request.resource.data.yes.size() >= 2 ? 'pres' : 'committee');
+      allow update: if resource.data.stage == 'pres' && pres() && resource.data.againstUid != me()
+        && only(['decision', 'stage']) && request.resource.data.stage == 'closed';
+    }
+
+    match /elections/{id} {
+      allow read: if member();
+      allow create: if inC('registration') && request.resource.data.declared == false;
+      allow update: if only(['candidates']) && isMd() && now() < resource.data.from && addedMe('candidates');
+      allow update: if only(['declared']) && inC('registration') && resource.data.ends < now();
+    }
+    // Gupt vote: "voted" mein kisne diya, "ballots" mein bina naam ke kise diya.
+    match /voted/{id} {
+      allow get: if signed() && id.matches('.*_' + me());
+      allow create: if member() && id == request.resource.data.eid + '_' + me() && voting(request.resource.data.eid);
+    }
+    function voting(eid) {
+      let e = get(at('elections', eid)).data;
+      return e.from <= now() && now() < e.ends;
+    }
+    match /ballots/{id} {
+      allow read: if member() && get(at('elections', resource.data.eid)).data.ends < now();
+      allow create: if member() && request.resource.data.keys().hasOnly(['eid', 'choice'])
+        && !exists(at('voted', request.resource.data.eid + '_' + me()))
+        && getAfter(at('voted', request.resource.data.eid + '_' + me())).data.ballot == id
+        && request.resource.data.choice in get(at('elections', request.resource.data.eid)).data.candidates;
     }
 
     match /tournaments/{id} {
-      allow read: if true;
-      allow write: if owner();
-      allow create: if has('match') && request.resource.data.test == false;
-      allow delete: if has('match');
+      allow read: if member();
+      allow create: if inC('match') && request.resource.data.test == false;
+      allow delete: if inC('match');
     }
-
     match /fixtures/{id} {
-      allow read: if true;
-      allow write: if has('match');
+      allow read: if member();
+      allow write: if inC('match');
     }
-
     match /squads/{id} {
-      allow read: if true;
+      allow read: if member();
       allow create, update: if signed()
         && id == request.resource.data.tid + '_' + request.resource.data.teamId
         && request.resource.data.players.size() >= 2 && request.resource.data.players.size() <= 15
-        && (has('team') || team(request.resource.data.teamId).mdUid == request.auth.uid);
-      allow delete: if has('team') || has('match');
+        && (inC('registration') || (isMd() && mds()[me()] == request.resource.data.teamId));
+      allow delete: if inC('registration') || inC('match');
     }
-
     match /matches/{id} {
-      allow read: if true;
-      allow create: if has('match') && (request.resource.data.test == false || owner());
-      allow delete: if has('match');
+      allow read: if member();
+      allow create: if inC('match') && request.resource.data.test == false
+        && request.resource.data.status == 'pending' && request.resource.data.by == me();
+      // Doosra match committee member pakka karta hai.
+      allow update: if inC('match') && resource.data.status == 'pending' && resource.data.by != me()
+        && only(['status', 'confirmedBy']) && request.resource.data.status == 'final';
+      allow delete: if inC('match');
     }
-
     match /settings/{id} {
-      allow read: if true;
-      allow write: if has('match');
+      allow read: if signed();
+      allow write: if id == 'contact' && inC('registration');
+      allow write: if id != 'contact' && inC('match');
     }
-
     match /log/{id} {
-      allow read: if admin();
-      allow create: if signed() && request.resource.data.by == request.auth.uid;
+      allow read: if pres();
+      allow create: if signed() && request.resource.data.by == me();
     }
   }
 }

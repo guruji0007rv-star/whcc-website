@@ -31,3 +31,7 @@ th,td{border-bottom:1px solid var(--line);padding:8px;text-align:left;white-spac
 .pos{font-weight:800;font-size:1.3rem;margin:.4rem 0 0}
 .stats li{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:6px 0;border-bottom:1px solid var(--line)}
 @media(prefers-reduced-motion:reduce){*{scroll-behavior:auto!important}}
+
+.pre{white-space:pre-wrap}
+dt{font-weight:700;margin-top:.5rem}dd{margin:0}
+summary{min-height:48px;padding:10px 0;font-weight:600;cursor:pointer}
