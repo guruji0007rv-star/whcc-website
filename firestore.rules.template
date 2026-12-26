@@ -1,0 +1,84 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signed() { return request.auth != null; }
+    function owner() { return signed() && request.auth.token.email_verified == true && request.auth.token.email == '__OWNER_EMAIL__'; }
+    function roleDoc() { return /databases/$(database)/documents/roles/$(request.auth.uid); }
+    function has(p) { return owner() || (signed() && exists(roleDoc()) && get(roleDoc()).data.get(p, false) == true); }
+    function admin() { return has('president'); }
+    function team(id) { return get(/databases/$(database)/documents/teams/$(id)).data; }
+    function reqAfter(uid) { return getAfter(/databases/$(database)/documents/requests/$(uid)).data; }
+    function onlyStage() { return request.resource.data.diff(resource.data).affectedKeys().hasOnly(['stage']); }
+    function move(a, b) { return resource.data.stage == a && request.resource.data.stage == b && onlyStage(); }
+
+    match /ownercheck/{id} { allow read: if owner(); }
+
+    match /users/{uid} {
+      allow read: if admin() || (signed() && request.auth.uid == uid);
+      allow create, update: if signed() && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['name', 'email'])
+        && request.resource.data.email == request.auth.token.email;
+    }
+
+    match /roles/{uid} {
+      allow read: if true;
+      allow write: if owner();
+      // President: doosron ko committee/MD power de-le sakta hai; khud ko nahi.
+      allow create: if admin() && uid != request.auth.uid && request.resource.data.president == false;
+      allow update: if admin() && uid != request.auth.uid
+        && resource.data.president == false && request.resource.data.president == false;
+    }
+
+    match /teams/{id} {
+      allow read: if true;
+      allow create: if has('md') && request.resource.data.mdUid == request.auth.uid
+        && request.resource.data.status == 'pending';
+      allow update, delete: if has('team');
+    }
+
+    match /requests/{uid} {
+      allow read: if signed() && (request.auth.uid == uid || has('team')
+        || (resource != null && team(resource.data.teamId).mdUid == request.auth.uid));
+      allow write: if owner();
+      allow create: if signed() && request.auth.uid == uid && request.resource.data.stage == 'md'
+        && request.resource.data.email == request.auth.token.email
+        && team(request.resource.data.teamId).status == 'approved';
+      allow update: if signed() && (
+        (request.auth.uid == uid && resource.data.stage in ['md', 'rejected', 'removed']
+          && request.resource.data.stage == 'md'
+          && request.resource.data.email == request.auth.token.email
+          && team(request.resource.data.teamId).status == 'approved')
+        || (team(resource.data.teamId).mdUid == request.auth.uid
+          && (move('md', 'committee') || move('md', 'rejected') || move('member', 'removal')))
+        || (has('team') && (move('committee', 'member') || move('committee', 'rejected')
+          || move('removal', 'removed') || move('removal', 'member')))
+      );
+    }
+
+    match /players/{pid} {
+      allow read: if true;
+      allow write: if owner();
+      allow create: if has('team')
+        && reqAfter(request.resource.data.uid).stage == 'member'
+        && reqAfter(request.resource.data.uid).playerId == pid;
+      allow delete: if has('team') && reqAfter(resource.data.uid).stage == 'removed';
+    }
+
+    match /tournaments/{id} {
+      allow read: if true;
+      allow write: if owner();
+      allow create: if has('match') && request.resource.data.test == false;
+    }
+
+    match /matches/{id} {
+      allow read: if true;
+      allow create: if has('match') && (request.resource.data.test == false || owner());
+      allow delete: if has('match');
+    }
+
+    match /log/{id} {
+      allow read: if admin();
+      allow create: if signed() && request.resource.data.by == request.auth.uid;
+    }
+  }
+}

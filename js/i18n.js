@@ -1,0 +1,50 @@
+// key: [English, Hindi]
+const T = {
+skip:['Skip to content','सीधे सामग्री पर जाएँ'],
+home:['Home','होम'],rankings:['Rankings','रैंकिंग'],tournaments:['Tournaments','टूर्नामेंट'],matches:['Matches','मैच'],
+teams:['Teams','टीमें'],board:['Board','बोर्ड'],me:['My account','मेरा खाता'],manage:['Manage','प्रबंधन'],
+signin:['Sign in with Google','Google से साइन इन करें'],signout:['Sign out','साइन आउट'],language:['Language','भाषा'],
+demo:['Demo mode: data stays only on this phone. Nothing is shared.','डेमो मोड: डेटा सिर्फ़ इसी फ़ोन में रहता है। किसी और को नहीं दिखेगा।'],
+demoAs:['Demo sign in as','डेमो में इस रूप में साइन इन'],
+welcome:['Official records, teams and rankings of Hand Cricket.','हैंड क्रिकेट के आधिकारिक रिकॉर्ड, टीमें और रैंकिंग।'],
+latest:['Latest matches','हाल के मैच'],none:['Nothing here yet.','अभी यहाँ कुछ नहीं है।'],
+format:['Format','फ़ॉर्मेट'],overall:['Overall','कुल'],T10:['T10','T10'],OD:['One Day (18 overs)','वन डे (18 ओवर)'],TEST:['Test (50 overs)','टेस्ट (50 ओवर)'],
+category:['Ranking type','रैंकिंग का प्रकार'],tournament:['Tournament','टूर्नामेंट'],all:['All tournaments','सभी टूर्नामेंट'],
+c_points:['Performance points','प्रदर्शन अंक'],c_runs:['Most runs','सबसे ज़्यादा रन'],c_wkts:['Most wickets','सबसे ज़्यादा विकेट'],c_sixes:['Most sixes','सबसे ज़्यादा छक्के'],
+c_batAvg:['Batting average','बल्लेबाज़ी औसत'],c_bowlAvg:['Bowling average','गेंदबाज़ी औसत'],c_fifties:['Most fifties','सबसे ज़्यादा अर्धशतक'],c_hundreds:['Most centuries','सबसे ज़्यादा शतक'],c_teams:['Team ranking','टीम रैंकिंग'],
+minInns:['Average rankings need at least 5 innings.','औसत रैंकिंग के लिए कम से कम 5 पारियाँ चाहिए।'],
+rank:['Rank','स्थान'],player:['Player','खिलाड़ी'],team:['Team','टीम'],value:['Value','आँकड़ा'],mt:['Matches','मैच'],
+won:['Won','जीते'],lost:['Lost','हारे'],shared:['Draw/Tie','ड्रॉ/टाई'],pts:['Points','अंक'],
+runs:['Runs','रन'],balls:['Balls','गेंद'],fours:['Fours','चौके'],sixes:['Sixes','छक्के'],overs:['Overs','ओवर'],wkts:['Wickets','विकेट'],
+batting:['batting','बल्लेबाज़ी'],bowling:['Bowling','गेंदबाज़ी'],notout:['not out','नॉट आउट'],potm:['Player of the match','मैन ऑफ़ द मैच'],
+view:['View scorecard','स्कोरकार्ड देखें'],players:['Players','खिलाड़ी'],md:['Managing Director','मैनेजिंग डायरेक्टर'],
+president:['President','प्रेसिडेंट'],pMatch:['Match and Ranking committee','मैच और रैंकिंग कमेटी'],pTeam:['Team and Player committee','टीम और खिलाड़ी कमेटी'],
+needSign:['Please sign in first.','पहले साइन इन करें।'],noAccess:['You do not have permission for this page.','इस पेज की अनुमति आपके पास नहीं है।'],
+register:['Register as player','खिलाड़ी के रूप में रजिस्टर करें'],fullName:['Full name','पूरा नाम'],
+playerId:['Hand cricket unique player ID (as shown in match CSV)','हैंड क्रिकेट की यूनिक प्लेयर ID (जैसी मैच CSV में होती है)'],
+about:['About you (optional)','अपने बारे में (वैकल्पिक)'],chooseTeam:['Team you want to play for','किस टीम से खेलना है'],submit:['Submit','भेजें'],
+s_md:['Waiting for your team MD to approve.','आपकी टीम के MD की मंज़ूरी बाकी है।'],s_committee:['Approved by MD. Waiting for committee.','MD ने मंज़ूरी दी। कमेटी की मंज़ूरी बाकी है।'],
+s_member:['You are an official WHCC player.','आप WHCC के आधिकारिक खिलाड़ी हैं।'],s_rejected:['Request rejected. You can apply again.','अनुरोध अस्वीकार हुआ। आप दोबारा आवेदन कर सकते हैं।'],
+s_removal:['Removal from team is waiting for committee.','टीम से हटाने का अनुरोध कमेटी के पास है।'],s_removed:['You were removed from the team. You can apply again.','आपको टीम से हटाया गया है। आप दोबारा आवेदन कर सकते हैं।'],
+approve:['Approve','मंज़ूर करें'],reject:['Reject','अस्वीकार करें'],askRemove:['Request removal','हटाने का अनुरोध'],remove:['Delete','हटाएँ'],
+sure:['Are you sure?','क्या आप पक्का करना चाहते हैं?'],done:['Done.','हो गया।'],failed:['Could not do that.','यह काम नहीं हो सका।'],
+denied:['Not allowed, or this already exists.','अनुमति नहीं है, या यह पहले से मौजूद है।'],
+myTeam:['My team (MD)','मेरी टीम (MD)'],teamName:['Team name (same as in match CSV)','टीम का नाम (जैसा मैच CSV में है)'],createTeam:['Create team','टीम बनाएँ'],
+pending:['Waiting for approval','मंज़ूरी बाकी'],joinReq:['Player requests','खिलाड़ियों के अनुरोध'],teamReq:['Team requests','टीम अनुरोध'],
+roles:['Roles and powers','पद और अधिकार'],rolesNote:['People appear here after they sign in once.','व्यक्ति एक बार साइन इन करने के बाद ही यहाँ दिखता है।'],save:['Save','सेव करें'],
+newT:['Create tournament or series','टूर्नामेंट या सीरीज़ बनाएँ'],tName:['Name','नाम'],stages:['Stages, separated by comma','स्टेज, कॉमा से अलग करें'],
+stageDefault:['First round, Knockout, Final','पहला राउंड, नॉकआउट, फ़ाइनल'],pickTeams:['Teams','टीमें'],testT:['Test mode (not counted in real rankings)','टेस्ट मोड (असली रैंकिंग में नहीं जुड़ेगा)'],
+showTest:['Show test mode data','टेस्ट मोड का डेटा दिखाएँ'],testTag:['TEST MODE','टेस्ट मोड'],create:['Create','बनाएँ'],
+upload:['Upload match CSV','मैच CSV अपलोड करें'],stage:['Stage','स्टेज'],file:['CSV file','CSV फ़ाइल'],readFile:['Read file','फ़ाइल पढ़ें'],
+check:['Check before saving','सेव करने से पहले जाँचें'],csvTeam:['In CSV','CSV में'],resultL:['Result','नतीजा'],resDraw:['Draw','ड्रॉ'],resTie:['Tie','टाई'],
+saveMatch:['Save match','मैच सेव करें'],badCsv:['This file could not be read as a match CSV.','यह फ़ाइल मैच CSV की तरह नहीं पढ़ी जा सकी।'],
+dup:['This match is already uploaded.','यह मैच पहले ही अपलोड हो चुका है।'],twoTeams:['Choose two different teams from this tournament.','इस टूर्नामेंट की दो अलग टीमें चुनें।'],
+oversWarn:['Warning: overs in the file do not match the tournament format.','चेतावनी: फ़ाइल के ओवर टूर्नामेंट के फ़ॉर्मेट से मेल नहीं खाते।'],
+pickResult:['Choose the result.','नतीजा चुनें।'],idBad:['Player ID may contain only letters and numbers.','प्लेयर ID में सिर्फ़ अक्षर और अंक हों।'],
+logT:['Activity log (last 50)','गतिविधि लॉग (पिछले 50)'],loading:['Loading...','लोड हो रहा है...']
+};
+let lang = 'en';
+try { lang = localStorage.getItem('whcc-lang') || (navigator.language?.startsWith('hi') ? 'hi' : 'en'); } catch {}
+export const getLang = () => lang;
+export const setLang = l => { lang = l; try { localStorage.setItem('whcc-lang', l); } catch {} };
+export const t = k => { const v = T[k]; if (!v) return k; return v[lang === 'hi' ? 1 : 0].split('|').pop(); };
