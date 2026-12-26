@@ -1,5 +1,5 @@
 // Points yahan se badlein.
-export const POINTS = { run: 1, four: 1, six: 2, wicket: 20, teamWin: 10, potm: 25, tableWin: 2, tableShared: 1 };
+export const POINTS = { run: 1, ball: 1, wicket: 20, bowled: 1, conceded: 1, out: 10, four: 0, six: 0, teamWin: 0, potm: 0, tableWin: 2, tableShared: 1 };
 export const MIN_INNINGS = 5;
 
 export function playerStats(matches, rules = POINTS) {
@@ -36,7 +36,8 @@ export function playerStats(matches, rules = POINTS) {
   }
   for (const p of map.values()) {
     p.points = p.runs * rules.run + p.fours * rules.four + p.sixes * rules.six + p.wkts * rules.wicket
-      + p.wins * rules.teamWin + p.potm * rules.potm;
+      + p.wins * rules.teamWin + p.potm * rules.potm
+      + p.balls * rules.ball + p.bowlBalls * rules.bowled - p.conceded * rules.conceded - p.outs * rules.out;
     // Data na ho to null: koi banawati aankda nahi.
     p.batAvg = p.outs ? p.runs / p.outs : null;
     p.bowlAvg = p.wkts ? p.conceded / p.wkts : null;
@@ -67,5 +68,10 @@ export function teamTable(matches, rules = POINTS) {
     }
   }
   for (const t of map.values()) t.nrr = t.bf && t.ba ? (t.rf / t.bf - t.ra / t.ba) * 6 : 0;
-  return [...map.values()].sort((a, b) => b.points - a.points || b.nrr - a.nrr || b.won - a.won);
+  // Barabar points par: NRR, phir aapas ka match, phir zyada jeet.
+  const h2h = (x, y) => matches.reduce((n, m) => {
+    if (!m.winner || !m.teamIds.includes(x) || !m.teamIds.includes(y)) return n;
+    return n + (m.teamIds[m.teamNames.indexOf(m.winner)] === x ? 1 : -1);
+  }, 0);
+  return [...map.values()].sort((a, b) => b.points - a.points || Math.round(b.nrr * 1000) - Math.round(a.nrr * 1000) || h2h(b.id, a.id) || b.won - a.won);
 }

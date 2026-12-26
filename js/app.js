@@ -1,6 +1,7 @@
 import { createStore, DEMO } from './store.js';
 import { t, getLang, setLang } from './i18n.js';
 import { parseMatch, matchId } from './csv.js';
+import { STAGES, isKO, linkResults, nextRound, champion } from './schedule.js';
 import { playerStats, teamTable, POINTS, MIN_INNINGS } from './stats.js';
 
 const $ = s => document.querySelector(s);
@@ -29,7 +30,7 @@ function playerList(ms, rules, type) {
   let list = playerStats(ms, rules);
   if (type === 'batAvg') list = list.filter(p => p.inns >= MIN_INNINGS && p.batAvg !== null);
   else if (type === 'bowlAvg') list = list.filter(p => p.bowlInns >= MIN_INNINGS && p.bowlAvg !== null);
-  else list = list.filter(p => p[type] > 0);
+  else if (type !== 'points') list = list.filter(p => p[type] > 0);
   return list.sort((a, b) => (type === 'bowlAvg' ? a[type] - b[type] : b[type] - a[type]) || a.name.localeCompare(b.name));
 }
 const fields = p => [
@@ -98,7 +99,7 @@ const pages = {
     const types = ['points', 'runs', 'wkts', 'sixes', 'batAvg', 'bowlAvg', 'fifties', 'hundreds'];
     let rows;
     if (sel.cat === 'team') {
-      rows = teamTable(ms, rules).map((r, i) => {
+      rows = teamTable(sel.scope === 'tournament' ? ms.filter(m => !isKO(m.stage)) : ms, rules).map((r, i) => {
         const team = teams.find(x => x.id === r.id), name = team?.name || '?';
         return `<li class="card"><p class="pos">${esc(t('rank'))} ${i + 1}</p><h3><a href="#team/${esc(r.id)}">${esc(name)}</a></h3>
 <p>${esc(t('totalPts'))}: <strong>${r.points}</strong></p>${statList(name, teamFields(r, team, i + 1).slice(2).filter(f => f[0] !== 'totalPts'))}
@@ -134,12 +135,12 @@ ${rows.length ? `<ol class="ranks">${rows.join('')}</ol>` : `<p>${esc(t('noRank'
     const { teams, ts, ms, rules, title } = await view();
     const team = teams.find(x => x.id === id);
     if (!team) return `<h1>${esc(t('none'))}</h1>`;
-    const table_ = teamTable(ms, rules), i = table_.findIndex(r => r.id === id);
+    const table_ = teamTable(sel.scope === 'tournament' ? ms.filter(m => !isKO(m.stage)) : ms, rules), i = table_.findIndex(r => r.id === id);
     const list = teamFields(table_[i], team, i < 0 ? null : i + 1);
     const history = [];
     for (const x of ts) {
       const tm = ms.filter(m => m.tournamentId === x.id);
-      const tt = teamTable(tm, await rulesFor(x.id)), k = tt.findIndex(r => r.id === id);
+      const tt = teamTable(tm.filter(m => !isKO(m.stage)), await rulesFor(x.id)), k = tt.findIndex(r => r.id === id);
       if (k >= 0) history.push([k + 1, esc(x.name), tt[k].played, tt[k].won, tt[k].points]);
     }
     return `<p><a class="btn" href="#rankings">${esc(t('back'))}</a></p><h1>${esc(team.name)}</h1><p>${esc(title)}</p>
@@ -148,12 +149,22 @@ ${rows.length ? `<ol class="ranks">${rows.join('')}</ol>` : `<p>${esc(t('noRank'
 <h2>${esc(t('matches'))}</h2>${ms.filter(m => m.teamIds.includes(id)).map(m => matchCard(m, teams)).join('') || `<p>${esc(t('none'))}</p>`}`;
   },
   async tournaments() {
-    const ts = (await store.list('tournaments')).filter(x => showTest || !x.test), ms = await loadMatches(), teams = await loadTeams();
-    const rules = new Map();
-    for (const x of ts) rules.set(x.id, await rulesFor(x.id));
-    return `<h1>${esc(t('tournaments'))}</h1>` + (ts.map(x => card(`${x.name}${x.test ? ` (${t('testTag')})` : ''}`,
-      `<p>${esc(t(x.format))}. ${esc(x.stages.join(', '))}</p>` + table(`${x.name}: ${t('c_teams')}`, [t('rank'), t('team'), t('mt'), t('won'), t('lost'), t('shared'), t('pts'), 'NRR'],
-        teamTable(ms.filter(m => m.tournamentId === x.id), rules.get(x.id)).map((r, i) => [i + 1, esc(tname(teams, r.id)), r.played, r.won, r.lost, r.shared, r.points, r.nrr.toFixed(2)])))).join('') || `<p>${esc(t('none'))}</p>`);
+    const ts = (await store.list('tournaments')).filter(x => showTest || !x.test);
+    return `<h1>${esc(t('tournaments'))}</h1>` + (ts.map(x => `<section class="card"><h2><a href="#tournament/${esc(x.id)}">${esc(x.name)}${x.test ? ` (${esc(t('testTag'))})` : ''}</a></h2><p>${esc(t(x.format))}. ${esc(t('ty_' + (x.type || 'league')))}</p></section>`).join('') || `<p>${esc(t('none'))}</p>`);
+  },
+  async tournament(id) {
+    const x = await store.get('tournaments', id);
+    if (!x || (x.test && !showTest)) return `<h1>${esc(t('none'))}</h1>`;
+    const teams = await loadTeams(), ms = (await loadMatches()).filter(m => m.tournamentId === id);
+    const fixtures = await fixturesOf(id), squads = await store.list('squads', 'tid', id);
+    const rows = teamTable(ms.filter(m => !isKO(m.stage)), await rulesFor(id));
+    const win = champion(x.type || 'league', fixtures, ms, rows);
+    const items = linkResults(fixtures, ms).map(f => `<li class="card"><h3>${esc(f.stage)}: ${esc(fxName(teams, f))}</h3><p>${f.bye ? '' : esc(f.at ? new Date(f.at).toLocaleString() : t('noTime'))}${f.venue ? `, ${esc(f.venue)}` : ''}${f.match ? `<br>${esc(f.match.result)} <a href="#match/${esc(f.match.id)}">${esc(t('view'))}</a>` : ''}</p></li>`).join('');
+    return `<p><a class="btn" href="#tournaments">${esc(t('tournaments'))}</a></p><h1>${esc(x.name)}${x.test ? ` (${esc(t('testTag'))})` : ''}</h1><p>${esc(t(x.format))}. ${esc(t('ty_' + (x.type || 'league')))}</p>
+${win ? `<p class="card"><strong>${esc(t('champion'))}: ${esc(tname(teams, win))}</strong></p>` : ''}
+<h2>${esc(t('ptable'))}</h2>${table(`${x.name}: ${t('ptable')}`, [t('rank'), t('team'), t('mt'), t('won'), t('lost'), t('shared'), t('pts'), 'NRR'], rows.map((r, i) => [i + 1, esc(tname(teams, r.id)), r.played, r.won, r.lost, r.shared, r.points, r.nrr.toFixed(2)]))}
+<h2>${esc(t('schedule'))}</h2>${items ? `<ul class="ranks">${items}</ul>` : `<p>${esc(t('none'))}</p>`}
+<h2>${esc(t('squads'))}</h2>${squads.map(q => `<h3>${esc(tname(teams, q.teamId))}</h3><ul>${q.players.map(pl => `<li>${esc(pl.name)}${pl.id === q.captain ? ` (${esc(t('captain'))})` : ''}</li>`).join('')}</ul>`).join('') || `<p>${esc(t('none'))}</p>`}`;
   },
   async matches(id) {
     const ms = await loadMatches(), teams = await loadTeams();
@@ -224,6 +235,7 @@ ${rs.filter(r => r.stage === 'member').map(r => reqLine(r, act(r, 'removal', t('
       out += card(t('joinReq'), `<ul>${rs.filter(r => r.stage === 'committee').map(r => reqLine(r, act(r, 'member', t('approve'), 'go'), act(r, 'rejected', t('reject'), 'bad'))).join('')}
 ${rs.filter(r => r.stage === 'removal').map(r => reqLine(r, act(r, 'removed', `${t('approve')} (${t('askRemove')})`, 'bad'), act(r, 'member', t('reject'), ''))).join('') || (rs.some(r => r.stage === 'committee') ? '' : `<li>${esc(t('none'))}</li>`)}</ul>`);
     }
+    if (can('md') || can('team')) out += await squadTools(teams);
     if (can('team')) out += card(t('country'), teams.filter(x => x.status === 'approved').map(x => `<form data-form="country" data-id="${esc(x.id)}"><label for="co-${esc(x.id)}">${esc(x.name)}: ${esc(t('country'))}</label><input id="co-${esc(x.id)}" name="country" maxlength="40" value="${esc(x.country || '')}"><div class="row"><button aria-label="${esc(`${t('save')}: ${x.name}`)}">${esc(t('save'))}</button></div></form>`).join('') || `<p>${esc(t('none'))}</p>`);
     if (can('match')) out += await matchTools(teams) + await rulesTool();
     if (admin()) {
@@ -241,7 +253,7 @@ ${rs.filter(r => r.stage === 'removal').map(r => reqLine(r, act(r, 'removed', `$
   }
 };
 
-const RULE_KEYS = ['run', 'four', 'six', 'wicket', 'teamWin', 'potm', 'tableWin', 'tableShared'];
+const RULE_KEYS = ['run', 'ball', 'wicket', 'bowled', 'conceded', 'out', 'four', 'six', 'teamWin', 'potm', 'tableWin', 'tableShared'];
 let ruleTarget = 'official';
 async function rulesTool() {
   const ts = (await store.list('tournaments')).filter(x => owner || !x.test);
@@ -250,12 +262,62 @@ async function rulesTool() {
 <form data-form="rules">${RULE_KEYS.map(k => `<label for="p-${k}">${esc(t('r_' + k))}</label><input id="p-${k}" name="${k}" type="number" inputmode="decimal" step="any" min="0" max="1000" required value="${cur[k]}">`).join('')}<div class="row"><button class="go">${esc(t('save'))}</button></div></form>`);
 }
 
+const fixturesOf = async tid => (await store.list('fixtures', 'tid', tid)).sort((a, b) => (a.round || 1) - (b.round || 1) || String(a.at).localeCompare(String(b.at)) || a.id.localeCompare(b.id));
+const fxName = (teams, f) => f.bye ? `${tname(teams, f.a)}: ${t('bye')}` : `${tname(teams, f.a)} v ${tname(teams, f.b)}`;
+const newId = prefix => prefix + Date.now().toString(36).toUpperCase() + Math.random().toString(36).slice(2, 6).toUpperCase();
+let manageTid = '';
+function download(name, data) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }));
+  a.download = `${name}.json`; document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+}
+async function backup(tid) {
+  const data = { savedAt: new Date().toISOString(), tournament: await store.get('tournaments', tid), fixtures: await fixturesOf(tid),
+    squads: await store.list('squads', 'tid', tid), matches: await store.list('matches', 'tournamentId', tid), rules: await rulesFor(tid) };
+  download(`WHCC backup ${tid}`, data);
+  return data;
+}
+async function scheduleTools(teams) {
+  const ts = (await store.list('tournaments')).filter(x => owner || !x.test);
+  if (!ts.some(x => x.id === manageTid)) manageTid = ts[0]?.id || '';
+  const x = ts.find(k => k.id === manageTid);
+  if (!x) return '';
+  const fixtures = await fixturesOf(x.id), stages = x.stages;
+  const teamOpts = opt('', '-', '') + x.teamIds.map(id => opt(id, tname(teams, id))).join('');
+  const rows = fixtures.map(f => {
+    const name = `${f.stage}: ${fxName(teams, f)}`;
+    return `<form data-form="fixtureTime" data-id="${esc(f.id)}"><fieldset><legend>${esc(name)}</legend>${f.bye ? '' : `<label for="at-${esc(f.id)}">${esc(t('when'))}</label><input id="at-${esc(f.id)}" name="at" type="datetime-local" value="${esc(f.at)}"><label for="ve-${esc(f.id)}">${esc(t('venue'))}</label><input id="ve-${esc(f.id)}" name="venue" maxlength="60" value="${esc(f.venue)}">`}
+<div class="row">${f.bye ? '' : `<button aria-label="${esc(`${t('save')}: ${name}`)}">${esc(t('save'))}</button>`}${btn('delFixture', t('remove'), { id: f.id }, 'bad', `${t('remove')}: ${name}`)}</div></fieldset></form>`;
+  }).join('');
+  return card(t('schedule'), `<label for="manageT">${esc(t('tournament'))}</label><select id="manageT">${ts.map(k => opt(k.id, k.name, manageTid)).join('')}</select>
+<div class="row">${btn('autoFixtures', t(fixtures.length ? 'nextRound' : 'autoSchedule'), { id: x.id }, 'go')}</div>${rows}
+<form data-form="fixture"><h3>${esc(t('addMatch'))}</h3><label for="xs">${esc(t('stage'))}</label><select id="xs" name="stage">${stages.map(k => opt(k, k)).join('')}</select>
+<label for="xa">${esc(t('team'))} 1</label><select id="xa" name="a" required>${teamOpts}</select><label for="xb">${esc(t('team'))} 2</label><select id="xb" name="b" required>${teamOpts}</select>
+<div class="row"><button>${esc(t('addMatch'))}</button></div></form>
+<h3>${esc(t('backup'))}</h3><div class="row">${btn('backup', t('backup'), { id: x.id }, '', `${t('backup')}: ${x.name}`)}${btn('delTour', t('delTour'), { id: x.id }, 'bad', `${t('delTour')}: ${x.name}`)}</div>`);
+}
+async function squadTools(teams) {
+  const ts = (await store.list('tournaments')).filter(x => owner || !x.test), players = await store.list('players');
+  const mine = teams.filter(x => x.status === 'approved' && (can('team') || x.mdUid === user.uid));
+  let out = '';
+  for (const x of ts) for (const team of mine.filter(k => x.teamIds.includes(k.id))) {
+    const id = `${x.id}_${team.id}`, old = await store.get('squads', id);
+    const list = players.filter(p => p.teamId === team.id);
+    out += `<form data-form="squad" data-tid="${esc(x.id)}" data-team="${esc(team.id)}"><fieldset><legend>${esc(x.name)}: ${esc(team.name)}</legend>
+${list.map(p => `<label class="check"><input type="checkbox" name="p" value="${esc(p.id)}" data-name="${esc(p.name)}"${old?.players.some(k => k.id === p.id) ? ' checked' : ''}> ${esc(p.name)}</label>`).join('') || `<p>${esc(t('noPlayers'))}</p>`}
+<label for="cap-${esc(id)}">${esc(t('captain'))}</label><select id="cap-${esc(id)}" name="captain" required>${opt('', '-', '')}${list.map(p => opt(p.id, p.name, old?.captain)).join('')}</select>
+<div class="row"><button aria-label="${esc(`${t('save')}: ${x.name}, ${team.name}`)}">${esc(t('save'))}</button></div></fieldset></form>`;
+  }
+  return out ? card(t('squads'), `<p class="note">${esc(t('squadNote'))}</p>${out}`) : '';
+}
+
 async function matchTools(teams) {
   const ts = (await store.list('tournaments')).filter(x => owner || !x.test);
   const approved = teams.filter(x => x.status === 'approved');
   let out = card(t('newT'), `<form data-form="tournament"><label for="nName">${esc(t('tName'))}</label><input id="nName" name="name" required maxlength="60">
 <label for="nFmt">${esc(t('format'))}</label><select id="nFmt" name="format">${['T10', 'OD', 'TEST'].map(f => opt(f, t(f))).join('')}</select>
-<label for="nStages">${esc(t('stages'))}</label><input id="nStages" name="stages" required value="${esc(t('stageDefault'))}">
+<label for="nType">${esc(t('ttype'))}</label><select id="nType" name="type">${['both', 'league', 'knockout'].map(k => opt(k, t('ty_' + k))).join('')}</select>
 <fieldset><legend>${esc(t('pickTeams'))}</legend>${approved.map(x => `<label class="check"><input type="checkbox" name="team" value="${esc(x.id)}"> ${esc(x.name)}</label>`).join('') || esc(t('none'))}</fieldset>
 ${owner ? `<label class="check"><input type="checkbox" name="test"> ${esc(t('testT'))}</label>` : ''}<div class="row"><button class="go">${esc(t('create'))}</button></div></form>`);
   let body = `<form data-form="read"><label for="uT">${esc(t('tournament'))}</label><select id="uT" name="tid" required>${opt('', '-', draft?.t.id || '')}${ts.map(x => opt(x.id, `${x.name} (${t(x.format)})`, draft?.t.id)).join('')}</select>
@@ -272,7 +334,7 @@ ${m.teamNames.map((n, i) => `<label for="ct${i}">${esc(t('csvTeam'))} "${esc(n)}
 ${m.outcome === 'unknown' ? `<label for="rs">${esc(t('resultL'))}</label><select id="rs" name="outcome" required>${opt('', '-', '')}${opt('0', `${m.teamNames[0]}: ${t('won')}`)}${opt('1', `${m.teamNames[1]}: ${t('won')}`)}${opt('draw', t('resDraw'))}${opt('tie', t('resTie'))}</select>` : ''}
 <div class="row"><button class="go">${esc(t('saveMatch'))}</button></div></form>`;
   }
-  return out + card(t('upload'), body);
+  return out + await scheduleTools(teams) + card(t('upload'), body);
 }
 
 let seq = 0;
@@ -280,7 +342,7 @@ async function render(focus) {
   const [route, arg] = (location.hash.slice(1) || 'home').split('/');
   const page = pages[route] ? route : 'home', mine = ++seq;
   const keep = document.activeElement?.id;
-  chrome(['player', 'team'].includes(page) ? 'rankings' : page);
+  chrome(['player', 'team'].includes(page) ? 'rankings' : page === 'tournament' ? 'tournaments' : page);
   copies = [];
   let html;
   try { html = await pages[page](arg); }
@@ -309,11 +371,25 @@ document.addEventListener('click', async e => {
     if (act === 'signin') return await store.signIn();
     if (act === 'signout') return await store.signOut();
     if (act === 'copy') return await copy(copies[b.dataset.i]);
-    if (['teamNo', 'delMatch'].includes(act) || ['removed', 'rejected'].includes(to)) if (!confirm(t('sure'))) return;
+    if (act === 'backup') { await backup(id); return say(t('backedUp')); }
+    if (['teamNo', 'delMatch', 'delFixture', 'delTour'].includes(act) || ['removed', 'rejected'].includes(to)) if (!confirm(t('sure'))) return;
     b.disabled = true;
     if (act === 'teamOk') await write([['update', 'teams', id, { status: 'approved' }]], `team approved ${id}`);
     if (act === 'teamNo') await write([['del', 'teams', id]], `team rejected ${id}`);
-    if (act === 'delMatch') await write([['del', 'matches', id]], `match deleted ${id}`);
+    if (act === 'delMatch') { download(`WHCC match ${id}`, await store.get('matches', id)); await write([['del', 'matches', id]], `match deleted ${id}`); }
+    if (act === 'delFixture') await write([['del', 'fixtures', id]], `fixture deleted ${id}`);
+    if (act === 'delTour') {
+      const d = await backup(id);
+      const ops = [...d.matches.map(m => ['del', 'matches', m.id]), ...d.fixtures.map(f => ['del', 'fixtures', f.id]), ...d.squads.map(q => ['del', 'squads', q.id]), ['del', 'tournaments', id]];
+      for (let i = 0; i < ops.length; i += 400) await store.batch(ops.slice(i, i + 400));
+      await write([], `tournament deleted ${id}`);
+    }
+    if (act === 'autoFixtures') {
+      const x = await store.get('tournaments', id), ms = (await store.list('matches', 'tournamentId', id));
+      const next = nextRound(x.type || 'league', x.teamIds, await fixturesOf(id), ms, teamTable(ms.filter(m => !isKO(m.stage)), await rulesFor(id)));
+      if (next.why) { b.disabled = false; return say(t(next.why)); }
+      await write(next.list.map(f => ['set', 'fixtures', newId('F'), { ...f, tid: id }]), `schedule made ${id}`);
+    }
     if (act === 'stage') {
       const r = await store.get('requests', id);
       const taken = to === 'member' && await store.get('players', r.playerId);
@@ -333,6 +409,7 @@ document.addEventListener('change', async e => {
   else if (id === 'demo') { value ? await store.signIn(value) : await store.signOut(); }
   else if (id === 'showTest') { showTest = e.target.checked; await render(); }
   else if (id === 'ruleFor') { ruleTarget = value; await render(); }
+  else if (id === 'manageT') { manageTid = value; await render(); }
   else {
     const key = { fScope: 'scope', fTid: 'tid', fCat: 'cat', fFmt: 'fmt', fType: 'type' }[id];
     if (key) { sel[key] = value; await render(); }
@@ -352,6 +429,18 @@ document.addEventListener('submit', async e => {
     } else if (kind === 'team') {
       const id = 'T' + Math.random().toString(36).slice(2, 8).toUpperCase();
       await write([['set', 'teams', id, { name: val('name'), country: val('country'), mdUid: user.uid, mdName: user.name, status: 'pending' }]], `team created ${val('name')}`);
+    } else if (kind === 'fixtureTime') {
+      await write([['update', 'fixtures', f.dataset.id, { at: val('at'), venue: val('venue') }]], `fixture time set ${f.dataset.id}`);
+    } else if (kind === 'fixture') {
+      if (val('a') === val('b')) { say(t('twoTeams')); button.disabled = false; return; }
+      const old = await fixturesOf(manageTid), stage = val('stage');
+      const round = old.find(k => k.stage === stage)?.round || Math.max(0, ...old.map(k => k.round || 1)) + (isKO(stage) ? 1 : 0) || 1;
+      await write([['set', 'fixtures', newId('F'), { tid: manageTid, stage, a: val('a'), b: val('b'), bye: false, round, at: '', venue: '' }]], `fixture added ${manageTid}`);
+    } else if (kind === 'squad') {
+      const players = [...f.querySelectorAll('input[name=p]:checked')].map(c => ({ id: c.value, name: c.dataset.name }));
+      if (players.length < 2 || players.length > 15 || !players.some(k => k.id === val('captain'))) { say(t('squadBad')); button.disabled = false; return; }
+      const { tid, team } = f.dataset;
+      await write([['set', 'squads', `${tid}_${team}`, { tid, teamId: team, players, captain: val('captain') }]], `squad saved ${tid} ${team}`);
     } else if (kind === 'country') {
       await write([['update', 'teams', f.dataset.id, { country: val('country') }]], `country set ${f.dataset.id}`);
     } else if (kind === 'rules') {
@@ -364,9 +453,9 @@ document.addEventListener('submit', async e => {
       if (owner && data.president) for (const r of await store.list('roles', 'president', true)) if (r.id !== uid) ops.push(['update', 'roles', r.id, { president: false }]);
       await write(ops, `roles changed for ${data.name}`);
     } else if (kind === 'tournament') {
-      const teamIds = d.getAll('team'), stages = val('stages').split(',').map(s => s.trim()).filter(Boolean);
-      if (teamIds.length < 2 || !stages.length) { say(t('twoTeams')); button.disabled = false; return; }
-      await write([['set', 'tournaments', 'R' + Date.now().toString(36).toUpperCase(), { name: val('name'), format: val('format'), stages, teamIds, test: d.has('test') }]], `tournament created ${val('name')}`);
+      const teamIds = d.getAll('team'), type = val('type');
+      if (teamIds.length < 2) { say(t('twoTeams')); button.disabled = false; return; }
+      await write([['set', 'tournaments', 'R' + Date.now().toString(36).toUpperCase(), { name: val('name'), format: val('format'), type, stages: STAGES[type], teamIds, test: d.has('test') }]], `tournament created ${val('name')}`);
     } else if (kind === 'read') {
       const tour = await store.get('tournaments', val('tid'));
       let m;

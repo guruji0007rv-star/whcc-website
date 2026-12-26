@@ -53,6 +53,16 @@ country:['Country','देश'],totalPts:['Total Ranking Points','कुल र�
 rulesT:['Ranking point rules','रैंकिंग अंक के नियम'],rulesFor:['Rules for','किसके नियम'],
 r_run:['Per run','प्रति रन'],r_four:['Extra per four','हर चौके पर अतिरिक्त'],r_six:['Extra per six','हर छक्के पर अतिरिक्त'],r_wicket:['Per wicket','प्रति विकेट'],
 r_teamWin:['Player bonus for team win','टीम जीतने पर खिलाड़ी को'],r_potm:['Player of the match','मैन ऑफ़ द मैच'],r_tableWin:['Team points for a win','जीत पर टीम अंक'],r_tableShared:['Team points for draw or tie','ड्रॉ या टाई पर टीम अंक'],
+ttype:['Tournament type','टूर्नामेंट का प्रकार'],ty_both:['League, then semi final and final','लीग, फिर सेमीफ़ाइनल और फ़ाइनल'],ty_league:['League only','सिर्फ़ लीग'],ty_knockout:['Knockout only','सिर्फ़ नॉकआउट'],
+champion:['Champion','चैंपियन'],ptable:['Points table (league matches)','अंक तालिका (लीग मैच)'],schedule:['Schedule','शेड्यूल'],squads:['Squads','स्क्वॉड'],captain:['Captain','कप्तान'],
+bye:['bye (goes to next round)','बाय (सीधे अगले राउंड में)'],noTime:['Date and time not set','तारीख़ और समय तय नहीं'],when:['Date and time','तारीख़ और समय'],venue:['Venue','स्थान'],
+autoSchedule:['Make schedule automatically','शेड्यूल अपने आप बनाएँ'],nextRound:['Make next round','अगला राउंड बनाएँ'],addMatch:['Add match by hand','हाथ से मैच जोड़ें'],
+backup:['Download backup','बैकअप डाउनलोड करें'],backedUp:['Backup downloaded.','बैकअप डाउनलोड हो गया।'],delTour:['Delete tournament','टूर्नामेंट हटाएँ'],
+w_unplayed:['Some matches of this round are not uploaded yet.','इस राउंड के कुछ मैच अभी अपलोड नहीं हुए।'],w_done:['There is no further round.','अब आगे कोई राउंड नहीं है।'],
+w_tied:['A knockout match has no winner. Add the next match by hand.','एक नॉकआउट मैच में कोई विजेता नहीं है। अगला मैच हाथ से जोड़ें।'],w_manual:['Add the next round by hand.','अगला राउंड हाथ से जोड़ें।'],
+squadNote:['Choose 2 to 15 players and a captain from them.','2 से 15 खिलाड़ी और उन्हीं में से एक कप्तान चुनें।'],squadBad:['Choose 2 to 15 players, and a captain from the chosen players.','2 से 15 खिलाड़ी चुनें, और कप्तान चुने हुए खिलाड़ियों में से हो।'],
+noPlayers:['No approved players yet.','अभी कोई मंज़ूर खिलाड़ी नहीं।'],
+r_ball:['Per ball faced','हर खेली गेंद'],r_bowled:['Per ball bowled','हर डाली गेंद'],r_conceded:['Minus per run conceded','हर दिए रन पर घटाएँ'],r_out:['Minus when out','आउट होने पर घटाएँ'],
 logT:['Activity log (last 50)','गतिविधि लॉग (पिछले 50)'],loading:['Loading...','लोड हो रहा है...']
 };
 let lang = 'en';
