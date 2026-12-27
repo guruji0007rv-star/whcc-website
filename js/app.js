@@ -364,7 +364,18 @@ async function render(focus) {
   else if (focus === 'action') $('#main').focus();
 }
 
-const fail = e => { console.error(e); say(t(e.code === 'permission-denied' ? 'denied' : 'failed')); };
+// Sign in ki aam dikkatein saaf shabdon mein; baaki error ka code saath dikhao taaki wajah pata chale.
+const AUTH_HELP = {
+  'auth/popup-blocked': ['The browser blocked the sign-in window. Allow pop-ups for this site and try again.', 'Browser ने sign in वाली window रोक दी। इस site के लिए pop-up चालू करके दोबारा कोशिश करें।'],
+  'auth/popup-closed-by-user': ['The sign-in window closed before sign-in finished. Try again.', 'Sign in पूरा होने से पहले window बंद हो गई। दोबारा कोशिश करें।'],
+  'auth/network-request-failed': ['Network problem. Check the internet and try again.', 'Network की दिक्कत। Internet जाँचकर दोबारा कोशिश करें।']
+};
+const fail = e => {
+  console.error(e);
+  if (e.code === 'permission-denied') return say(t('denied'));
+  const code = e.code || e.message || '';
+  say(`${AUTH_HELP[code] ? L(...AUTH_HELP[code]) : t('failed')} (${code})`);
+};
 
 document.addEventListener('click', async e => {
   if (e.target.id === 'skip') { e.preventDefault(); $('#main').focus(); return; }
