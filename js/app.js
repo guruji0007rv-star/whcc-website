@@ -4,7 +4,7 @@ import { parseMatch, matchId } from './csv.js';
 import { STAGES, isKO, linkResults, nextRound, champion } from './schedule.js';
 import { playerStats, teamTable, POINTS, MIN_INNINGS } from './stats.js';
 import * as gov from './gov.js';
-import { S, L, $, esc, opt, btn, card, say, write, log, newId, emptyBoard, uid, isMember, canC, isPres, myTeam, isStaff, suspended } from './ui.js';
+import { S, L, $, esc, opt, btn, card, say, write, log, newId, emptyBoard, list, submit, uid, isMember, canC, isPres, myTeam, isStaff, suspended } from './ui.js';
 
 let store, user = null, owner = false, showTest = false, draft = null;
 const sel = { scope: 'overall', tid: '', cat: 'player', fmt: 'overall', type: 'points' };
@@ -24,10 +24,12 @@ async function view() {
   const rules = await rulesFor(sel.tid);
   const tour = ts.find(x => x.id === sel.tid);
   const title = `${t('official')}: ${tour ? tour.name : t('overallR')}, ${t(sel.fmt)}`;
-  return { teams, ts, ms, rules, title };
+  const names = await linkedNames();
+  const stats = list => playerStats(list, rules).map(p => ({ ...p, name: names.get(p.id) || p.name }));
+  return { teams, ts, ms, rules, title, stats };
 }
-function playerList(ms, rules, type) {
-  let list = playerStats(ms, rules);
+function playerList(all, type) {
+  let list = all;
   if (type === 'batAvg') list = list.filter(p => p.inns >= MIN_INNINGS && p.batAvg !== null);
   else if (type === 'bowlAvg') list = list.filter(p => p.bowlInns >= MIN_INNINGS && p.bowlAvg !== null);
   else if (type !== 'points') list = list.filter(p => p[type] > 0);
@@ -96,7 +98,7 @@ const pages = {
     return `${intro}${notes}<h2>${esc(t('latest'))}</h2>${ms.slice(0, 5).map(m => matchCard(m, teams)).join('') || `<p>${esc(t('none'))}</p>`}`;
   },
   async rankings() {
-    const { teams, ts, ms, rules, title } = await view();
+    const { teams, ts, ms, rules, title, stats } = await view();
     const pick = (id, label, options) => `<label for="${id}">${esc(t(label))}</label><select id="${id}">${options}</select>`;
     const types = ['points', 'runs', 'wkts', 'sixes', 'batAvg', 'bowlAvg', 'fifties', 'hundreds'];
     let rows;
@@ -108,7 +110,7 @@ const pages = {
 <div class="row">${copyBtn(copyText(title, teamFields(r, team, i + 1)), `${t('copy')} ${name} ${t('complete')}`)}</div></li>`;
       });
     } else {
-      rows = playerList(ms, rules, sel.type).slice(0, 100).map((p, i) => {
+      rows = playerList(stats(ms), sel.type).slice(0, 100).map((p, i) => {
         const team = teams.find(x => x.id === p.teamId)?.name;
         const value = sel.type === 'points' ? `${p.points} ${t('pts')}` : `${t('c_' + sel.type)}: ${num(p[sel.type])}`;
         const full = copyText(title, [['rank', i + 1], ['player', p.name], ['team', team ?? null], ...fields(p)]);
@@ -126,8 +128,8 @@ ${sel.cat === 'player' ? pick('fType', 'category', types.map(c => opt(c, t('c_' 
 ${rows.length ? `<ol class="ranks">${rows.join('')}</ol>` : `<p>${esc(t('noRank'))}</p>`}`;
   },
   async player(id) {
-    const { teams, ms, rules, title } = await view();
-    const p = playerStats(ms, rules).find(x => x.id === decodeURIComponent(id || ''));
+    const { teams, ms, title, stats } = await view();
+    const p = stats(ms).find(x => x.id === decodeURIComponent(id || ''));
     if (!p) return `<h1>${esc(t('player'))}</h1><p>${esc(t('noRank'))}</p><p><a class="btn" href="#rankings">${esc(t('back'))}</a></p>`;
     const team = teams.find(x => x.id === p.teamId)?.name;
     return `<p><a class="btn" href="#rankings">${esc(t('back'))}</a></p><h1>${esc(p.name)}</h1><p>${esc(title)}${team ? `<br>${esc(team)}` : ''}</p>
@@ -173,7 +175,7 @@ ${win ? `<p class="card"><strong>${esc(t('champion'))}: ${esc(tname(teams, win))
   async matches() {
     const all = await loadMatches(true), teams = await loadTeams(), staff = canC('match');
     const waiting = staff ? all.filter(m => m.status === 'pending') : [];
-    return `<h1>${esc(t('matches'))}</h1>${waiting.length ? `<h2>${esc(L('Waiting for second check', 'दूसरी जाँच के इंतज़ार में'))}</h2>${waiting.map(m => matchCard(m, teams, true) + (owner || m.by !== uid() ? `<div class="row">${btn('confirmMatch', L('Correct, add to rankings', 'सही है, रैंकिंग में जोड़ें'), { id: m.id }, 'go', `${L('Confirm match', 'मैच पक्का करें')} ${m.id}`)}</div>` : `<p class="note">${esc(L('Another match committee member must confirm it.', 'मैच कमेटी का दूसरा सदस्य इसे पक्का करेगा।'))}</p>`)).join('')}<h2>${esc(t('matches'))}</h2>` : ''}${all.filter(m => m.status !== 'pending').map(m => matchCard(m, teams, staff)).join('') || `<p>${esc(t('none'))}</p>`}`;
+    return `<h1>${esc(t('matches'))}</h1>${waiting.length ? `<h2>${esc(L('Waiting for second check', 'दूसरी जाँच के इंतज़ार में'))}</h2>${(await Promise.all(waiting.map(async m => matchCard(m, teams, true) + `<details><summary>${esc(L('Show full calculation', 'पूरा हिसाब देखें'))}: ${esc(m.id)}</summary>${await breakdown(m, m.tournamentId)}</details>` + (owner || m.by !== uid() ? `<div class="row">${btn('confirmMatch', L('Correct, add to rankings', 'सही है, रैंकिंग में जोड़ें'), { id: m.id }, 'go', `${L('Confirm match', 'मैच पक्का करें')} ${m.id}`)}</div>` : `<p class="note">${esc(L('Another match committee member must confirm it.', 'मैच कमेटी का दूसरा सदस्य इसे पक्का करेगा।'))}</p>`)))).join('')}<h2>${esc(t('matches'))}</h2>` : ''}${all.filter(m => m.status !== 'pending').map(m => matchCard(m, teams, staff)).join('') || `<p>${esc(t('none'))}</p>`}`;
   },
   async match(id) {
     const m = await store.get('matches', id), teams = await loadTeams();
@@ -191,7 +193,7 @@ ${win ? `<p class="card"><strong>${esc(t('champion'))}: ${esc(tname(teams, win))
     if (!user || !isStaff()) return out;
     const teams = await loadTeams();
     if (myTeam() || canC('registration')) out += await squadTools(teams);
-    if (canC('match')) out += await matchTools(teams) + await rulesTool();
+    if (canC('match')) out += await matchTools(teams) + await linkTools(teams) + await rulesTool();
     return out;
   }
 };
@@ -202,7 +204,7 @@ async function rulesTool() {
   const ts = (await store.list('tournaments')).filter(x => owner || !x.test);
   const cur = await rulesFor(ruleTarget === 'official' ? '' : ruleTarget);
   return card(t('rulesT'), `<label for="ruleFor">${esc(t('rulesFor'))}</label><select id="ruleFor">${opt('official', t('official'), ruleTarget)}${ts.map(x => opt(x.id, x.name, ruleTarget)).join('')}</select>
-<form data-form="rules">${RULE_KEYS.map(k => `<label for="p-${k}">${esc(t('r_' + k))}</label><input id="p-${k}" name="${k}" type="number" inputmode="decimal" step="any" min="0" max="1000" required value="${cur[k]}">`).join('')}<div class="row"><button class="go">${esc(t('save'))}</button></div></form>`);
+<form data-form="rules">${RULE_KEYS.map(k => `<label for="p-${k}">${esc(t('r_' + k))}</label><input id="p-${k}" name="${k}" type="number" inputmode="decimal" step="any" min="0" max="1000" data-req value="${cur[k]}">`).join('')}<div class="row"><button class="go">${esc(t('save'))}</button></div></form>`);
 }
 
 const fixturesOf = async tid => (await store.list('fixtures', 'tid', tid)).sort((a, b) => (a.round || 1) - (b.round || 1) || String(a.at).localeCompare(String(b.at)) || a.id.localeCompare(b.id));
@@ -235,12 +237,12 @@ async function scheduleTools(teams) {
   return card(t('schedule'), `<label for="manageT">${esc(t('tournament'))}</label><select id="manageT">${ts.map(k => opt(k.id, k.name, manageTid)).join('')}</select>
 <div class="row">${btn('autoFixtures', t(fixtures.length ? 'nextRound' : 'autoSchedule'), { id: x.id }, 'go')}</div>${rows}
 <form data-form="fixture"><h3>${esc(t('addMatch'))}</h3><label for="xs">${esc(t('stage'))}</label><select id="xs" name="stage">${stages.map(k => opt(k, k)).join('')}</select>
-<label for="xa">${esc(t('team'))} 1</label><select id="xa" name="a" required>${teamOpts}</select><label for="xb">${esc(t('team'))} 2</label><select id="xb" name="b" required>${teamOpts}</select>
+<label for="xa">${esc(t('team'))} 1</label><select id="xa" name="a" data-req>${teamOpts}</select><label for="xb">${esc(t('team'))} 2</label><select id="xb" name="b" data-req>${teamOpts}</select>
 <div class="row"><button>${esc(t('addMatch'))}</button></div></form>
 <h3>${esc(t('backup'))}</h3><div class="row">${btn('backup', t('backup'), { id: x.id }, '', `${t('backup')}: ${x.name}`)}${btn('delTour', t('delTour'), { id: x.id }, 'bad', `${t('delTour')}: ${x.name}`)}</div>`);
 }
 async function squadTools(teams) {
-  const ts = (await store.list('tournaments')).filter(x => owner || !x.test), players = (await gov.members()).filter(m => m.status === 'member' && !suspended(m)).map(m => ({ id: m.gid, name: m.name, teamId: m.teamId }));
+  const ts = (await store.list('tournaments')).filter(x => owner || !x.test), players = (await gov.members()).filter(m => m.status === 'member' && !suspended(m)).map(m => ({ id: m.id, name: m.name, teamId: m.teamId }));
   const mine = teams.filter(x => x.status === 'active' && (canC('registration') || x.mdUid === user.uid));
   let out = '';
   for (const x of ts) for (const team of mine.filter(k => x.teamIds.includes(k.id))) {
@@ -248,45 +250,86 @@ async function squadTools(teams) {
     const list = players.filter(p => p.teamId === team.id);
     out += `<form data-form="squad" data-tid="${esc(x.id)}" data-team="${esc(team.id)}"><fieldset><legend>${esc(x.name)}: ${esc(team.name)}</legend>
 ${list.map(p => `<label class="check"><input type="checkbox" name="p" value="${esc(p.id)}" data-name="${esc(p.name)}"${old?.players.some(k => k.id === p.id) ? ' checked' : ''}> ${esc(p.name)}</label>`).join('') || `<p>${esc(t('noPlayers'))}</p>`}
-<label for="cap-${esc(id)}">${esc(t('captain'))}</label><select id="cap-${esc(id)}" name="captain" required>${opt('', '-', '')}${list.map(p => opt(p.id, p.name, old?.captain)).join('')}</select>
+<label for="cap-${esc(id)}">${esc(t('captain'))}</label><select id="cap-${esc(id)}" name="captain" data-req>${opt('', '-', '')}${list.map(p => opt(p.id, p.name, old?.captain)).join('')}</select>
 <div class="row"><button aria-label="${esc(`${t('save')}: ${x.name}, ${team.name}`)}">${esc(t('save'))}</button></div></fieldset></form>`;
   }
   return out ? card(t('squads'), `<p class="note">${esc(t('squadNote'))}</p>${out}`) : '';
 }
 
-async function warnings(m) {
-  const ms = await gov.members(), seen = new Map();
-  for (const i of m.innings) for (const p of [...i.bat, ...i.bowl]) seen.set(p.id, p.name);
-  const list = [];
-  for (const [gid, name] of seen) {
-    const x = ms.find(k => k.gid === gid);
-    if (!x) list.push(`${name}: ${L('not a registered member', 'register सदस्य नहीं')}`);
-    else if (x.status === 'banned') list.push(`${name}: ${L('banned', 'बैन')}`);
-    else if (suspended(x)) list.push(`${name}: ${L('suspended', 'निलंबित')}`);
-  }
-  return list.length ? `<p><strong>${esc(L('Warning', 'चेतावनी'))}</strong></p><ul>${list.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : '';
+const links = async () => new Map((await store.list('gamers')).map(g => [g.id, g.uid]));
+async function linkedNames() {
+  const ms = await gov.members(), map = new Map();
+  for (const [gid, who] of await links()) { const x = ms.find(k => k.id === who); if (x) map.set(gid, x.name); }
+  return map;
+}
+const overs = b => `${Math.floor(b / 6)}.${b % 6}`;
+const playerIds = m => new Map(m.innings.flatMap(i => [...i.bat, ...i.bowl]).map(p => [p.id, p.name]));
+// Poora hisaab: save aur confirm se pehle committee isi ko jaanchti hai.
+async function breakdown(m, tid) {
+  const rules = await rulesFor(tid), names = await linkedNames();
+  const rows = playerStats([m], rules).sort((a, b) => b.points - a.points);
+  const items = rows.map(p => {
+    const name = names.get(p.id) || p.name;
+    const bits = [];
+    if (p.inns) bits.push(`${t('runs')}: ${p.runs}, ${t('balls')}: ${p.balls}, ${t('fours')}: ${p.fours}, ${t('sixes')}: ${p.sixes}${p.outs ? '' : `, ${t('notout')}`}`);
+    if (p.bowlInns) bits.push(`${t('bowling')}: ${t('overs')} ${overs(p.bowlBalls)}, ${t('runs')} ${p.conceded}, ${t('wkts')} ${p.wkts}`);
+    return `<li class="card"><h4>${esc(name)}</h4><p>${bits.map(esc).join('<br>')}<br><strong>${esc(L('Fantasy points', 'Fantasy points'))}: ${p.points}</strong></p></li>`;
+  });
+  const teamPts = m.teamNames.map(n => `${n}: ${m.outcome === 'win' ? (m.winner === n ? rules.tableWin : 0) : m.outcome === 'unknown' ? '?' : rules.tableShared} ${t('pts')}`);
+  return `<h3>${esc(L('Full calculation', 'पूरा हिसाब'))}</h3><ul>${m.innings.map(i => `<li>${esc(i.team)}: ${i.runs}/${i.wkts}</li>`).join('')}</ul><p>${esc(m.result)} ${esc(m.playedOn)}</p><p>${esc(L('Team table points', 'टीम के अंक'))}: ${esc(teamPts.join(', '))}</p><ul class="ranks">${items.join('')}</ul>`;
+}
+const freeMembers = async () => {
+  const used = new Set((await links()).values());
+  return (await gov.members()).filter(m => m.status === 'member' && !used.has(m.id)).sort((a, b) => a.name.localeCompare(b.name));
+};
+const memberPick = (id, name, label, members, guess) => `<label for="${esc(id)}">${esc(label)}</label><select id="${esc(id)}" name="${esc(name)}">${opt('', L('Not a member yet', 'अभी member नहीं'), '')}${members.map(x => opt(x.id, x.name, members.find(k => k.name.toLowerCase() === guess?.toLowerCase())?.id)).join('')}</select>`;
+// Upload ke waqt: bina jude IDs ke liye member chunne ke option.
+async function linkPickers(m) {
+  const linked = await links(), names = await linkedNames(), ms = await gov.members(), free = await freeMembers();
+  const out = [...playerIds(m)].map(([gid, name]) => {
+    const x = ms.find(k => k.id === linked.get(gid));
+    if (!linked.has(gid)) return memberPick(`ln-${gid}`, `link_${gid}`, `${name}: ${L('which member?', 'कौन सा member?')}`, free);
+    const flag = x?.status === 'banned' ? L('banned', 'बैन') : suspended(x) ? L('suspended', 'निलंबित') : '';
+    return `<p>${esc(name)} = ${esc(names.get(gid) || '?')}${flag ? ` <strong>(${esc(flag)})</strong>` : ''}</p>`;
+  });
+  return `<h3>${esc(L('Players and members', 'खिलाड़ी और members'))}</h3>${out.join('')}`;
+}
+// Sirf match committee aur owner: bina jude khiladi, aur jude hue.
+async function linkTools(teams) {
+  const linked = await links(), names = await linkedNames(), free = await freeMembers();
+  const all = await loadMatches(true);
+  const stats = playerStats(all).map(p => ({ ...p, csv: p.name, last: all.find(m => playerIds(m).has(p.id))?.playedOn || '' }));
+  const open = stats.filter(p => !linked.has(p.id)).sort((a, b) => a.csv.localeCompare(b.csv));
+  const unlinked = list(open.map(p => `<li class="card"><h3>${esc(p.csv)}</h3><p>${esc(t('team'))}: ${esc(teams.find(x => x.id === p.teamId)?.name || '?')}<br>${esc(t('mt'))}: ${p.matches}, ${esc(t('runs'))}: ${p.runs}, ${esc(t('wkts'))}: ${p.wkts}<br>${esc(L('Last match', 'आख़िरी मैच'))}: ${esc(p.last)}</p>
+<form data-form="link" data-id="${esc(p.id)}">${memberPick(`lk-${p.id}`, 'uid', L('Member', 'सदस्य'), free)}${submit(L('Link', 'जोड़ें'), 'go', `${L('Link', 'जोड़ें')}: ${p.csv}`)}</form></li>`));
+  const done = [...linked.keys()].map(gid => {
+    const label = `${stats.find(p => p.id === gid)?.csv || gid} = ${names.get(gid) || '?'}`;
+    return `<li><p>${esc(label)}</p>${btn('unlink', L('Remove link', 'जोड़ हटाएँ'), { id: gid }, 'bad', `${L('Remove link', 'जोड़ हटाएँ')}: ${label}`)}</li>`;
+  });
+  return card(`${L('Players not linked to a member', 'बिना जुड़े खिलाड़ी')}: ${open.length}`, unlinked) +
+    card(L('Linked players', 'जुड़े हुए खिलाड़ी'), `<details><summary>${esc(L('Show the list', 'सूची दिखाएँ'))}: ${done.length}</summary><ul>${done.join('')}</ul></details>`);
 }
 async function matchTools(teams) {
   const ts = (await store.list('tournaments')).filter(x => owner || !x.test);
   const approved = teams.filter(x => x.status === 'active');
-  let out = card(t('newT'), `<form data-form="tournament"><label for="nName">${esc(t('tName'))}</label><input id="nName" name="name" required maxlength="60">
+  let out = card(t('newT'), `<form data-form="tournament"><label for="nName">${esc(t('tName'))}</label><input id="nName" name="name" data-req maxlength="60">
 <label for="nFmt">${esc(t('format'))}</label><select id="nFmt" name="format">${['T10', 'OD', 'TEST'].map(f => opt(f, t(f))).join('')}</select>
 <label for="nType">${esc(t('ttype'))}</label><select id="nType" name="type">${['both', 'league', 'knockout'].map(k => opt(k, t('ty_' + k))).join('')}</select>
 <fieldset><legend>${esc(t('pickTeams'))}</legend>${approved.map(x => `<label class="check"><input type="checkbox" name="team" value="${esc(x.id)}"> ${esc(x.name)}</label>`).join('') || esc(t('none'))}</fieldset>
 ${owner ? `<label class="check"><input type="checkbox" name="test"> ${esc(t('testT'))}</label>` : ''}<div class="row"><button class="go">${esc(t('create'))}</button></div></form>`);
-  let body = `<form data-form="read"><label for="uT">${esc(t('tournament'))}</label><select id="uT" name="tid" required>${opt('', '-', draft?.t.id || '')}${ts.map(x => opt(x.id, `${x.name} (${t(x.format)})`, draft?.t.id)).join('')}</select>
-<label for="uF">${esc(t('file'))}</label><input id="uF" name="file" type="file" accept=".csv,text/csv" required><div class="row"><button>${esc(t('readFile'))}</button></div></form>`;
+  let body = `<form data-form="read"><label for="uT">${esc(t('tournament'))}</label><select id="uT" name="tid" data-req>${opt('', '-', draft?.t.id || '')}${ts.map(x => opt(x.id, `${x.name} (${t(x.format)})`, draft?.t.id)).join('')}</select>
+<label for="uF">${esc(t('file'))}</label><input id="uF" name="file" type="file" accept=".csv,text/csv" data-req><div class="row"><button>${esc(t('readFile'))}</button></div></form>`;
   if (draft) {
     const { m, t: tour } = draft;
     const choices = tour.teamIds.map(id => ({ id, name: tname(teams, id) }));
     const expect = { T10: 10, OD: 18, TEST: 50 }[tour.format];
     body += `<form data-form="saveMatch"><h3 id="checkH" tabindex="-1">${esc(t('check'))}</h3>
-<ul>${m.innings.map(i => `<li>${esc(i.team)}: ${i.runs}/${i.wkts}</li>`).join('')}</ul>${await warnings(m)}<p>${esc(m.result)} ${esc(m.playedOn)}</p>
+${await breakdown(m, tour.id)}${await linkPickers(m)}
 ${m.overs !== expect ? `<p><strong>${esc(t('oversWarn'))}</strong></p>` : ''}
-${m.teamNames.map((n, i) => `<label for="ct${i}">${esc(t('csvTeam'))} "${esc(n)}" = ${esc(t('team'))}</label><select id="ct${i}" name="team${i}" required>${opt('', '-', '')}${choices.map(c => opt(c.id, c.name, choices.find(k => k.name.toLowerCase() === n.toLowerCase())?.id)).join('')}</select>`).join('')}
+${m.teamNames.map((n, i) => `<label for="ct${i}">${esc(t('csvTeam'))} "${esc(n)}" = ${esc(t('team'))}</label><select id="ct${i}" name="team${i}" data-req>${opt('', '-', '')}${choices.map(c => opt(c.id, c.name, choices.find(k => k.name.toLowerCase() === n.toLowerCase())?.id)).join('')}</select>`).join('')}
 <label for="sg">${esc(t('stage'))}</label><select id="sg" name="stage">${tour.stages.map(s => opt(s, s)).join('')}</select>
-${m.outcome === 'unknown' ? `<label for="rs">${esc(t('resultL'))}</label><select id="rs" name="outcome" required>${opt('', '-', '')}${opt('0', `${m.teamNames[0]}: ${t('won')}`)}${opt('1', `${m.teamNames[1]}: ${t('won')}`)}${opt('draw', t('resDraw'))}${opt('tie', t('resTie'))}</select>` : ''}
-<div class="row"><button class="go">${esc(t('saveMatch'))}</button></div></form>`;
+${m.outcome === 'unknown' ? `<label for="rs">${esc(t('resultL'))}</label><select id="rs" name="outcome" data-req>${opt('', '-', '')}${opt('0', `${m.teamNames[0]}: ${t('won')}`)}${opt('1', `${m.teamNames[1]}: ${t('won')}`)}${opt('draw', t('resDraw'))}${opt('tie', t('resTie'))}</select>` : ''}
+<div class="row"><button class="go">${esc(t('saveMatch'))}</button>${btn('cancelDraft', L('Cancel', 'रद्द करें'))}</div></form>`;
   }
   return out + await scheduleTools(teams) + card(t('upload'), body);
 }
@@ -335,9 +378,11 @@ document.addEventListener('click', async e => {
     if (act === 'signout') return await store.signOut();
     if (act === 'copy') return await copy(copies[b.dataset.i]);
     if (act === 'backup') { await backup(id); return say(t('backedUp')); }
-    if (['delMatch', 'delFixture', 'delTour', 'ownerDrop', 'declare'].includes(act)) if (!confirm(t('sure'))) return;
+    if (['delMatch', 'delFixture', 'delTour', 'ownerDrop', 'declare', 'unlink'].includes(act)) if (!confirm(t('sure'))) return;
     b.disabled = true;
     if (gov.actions[act]) await gov.actions[act](b.dataset);
+    if (act === 'cancelDraft') draft = null;
+    if (act === 'unlink') await write([['del', 'gamers', id]], `player link removed ${id}`);
     if (act === 'confirmMatch') await write([['update', 'matches', id, { status: 'final', confirmedBy: uid() }]], `match confirmed ${id}`);
     if (act === 'delMatch') { download(`WHCC match ${id}`, await store.get('matches', id)); await write([['del', 'matches', id]], `match deleted ${id}`); }
     if (act === 'delFixture') await write([['del', 'fixtures', id]], `fixture deleted ${id}`);
@@ -376,11 +421,18 @@ document.addEventListener('submit', async e => {
   const val = k => String(d.get(k) || '').trim();
   const pressed = e.submitter?.value || '';
   if (['force', 'kill'].includes(pressed) && !confirm(t('sure'))) return;
+  // Browser ka "required" TalkBack par har khali field ko "Invalid entry" bulwata hai, isliye jaanch yahan.
+  const empty = [...f.querySelectorAll('[data-req]')].find(x => x.type === 'checkbox' ? !x.checked : x.type === 'file' ? !x.files.length : !x.value.trim());
+  if (empty) { say(`${L('Please fill this', 'यह भरें')}: ${empty.labels?.[0]?.textContent.trim() || empty.name}`); empty.focus(); return; }
   const button = e.submitter || f.querySelector('button'); button.disabled = true;
   let focus = 'action';
   try {
     if (gov.forms[kind]) {
       if (await gov.forms[kind]({ f, d, val, pressed }) === false) { button.disabled = false; return; }
+    } else if (kind === 'link') {
+      const who = val('uid');
+      if (!who) { say(L('Choose a member.', 'सदस्य चुनें।')); button.disabled = false; return; }
+      await write([['set', 'gamers', f.dataset.id, { uid: who, by: uid(), at: Date.now() }]], `player linked ${f.dataset.id}`);
     } else if (kind === 'fixtureTime') {
       await write([['update', 'fixtures', f.dataset.id, { at: val('at'), venue: val('venue') }]], `fixture time set ${f.dataset.id}`);
     } else if (kind === 'fixture') {
@@ -413,8 +465,12 @@ document.addEventListener('submit', async e => {
       if (pick) { if (pick === '0' || pick === '1') { m.outcome = 'win'; m.winner = m.teamNames[+pick]; } else m.outcome = pick; }
       const id = await matchId(m);
       if (await store.get('matches', id)) { say(t('dup')); button.disabled = false; return; }
+      const picks = [...playerIds(m).keys()].map(gid => [gid, val(`link_${gid}`)]).filter(x => x[1]);
+      if (new Set(picks.map(x => x[1])).size !== picks.length) { say(L('One member is chosen for two players.', 'एक ही member दो खिलाड़ियों के लिए चुना गया है।')); button.disabled = false; return; }
       await write([['create', 'matches', id, { ...m, teamIds, stage: val('stage'), tournamentId: tour.id, tournamentName: tour.name, format: tour.format, test: tour.test, uploadedAt: Date.now(), status: 'pending', by: uid() }]], `match uploaded ${id}`);
       draft = null;
+      // Ek-ek karke: Firestore rules ek batch mein zyada members check nahin karne dete.
+      for (const [gid, who] of picks) await store.batch([['set', 'gamers', gid, { uid: who, by: uid(), at: Date.now() }]]);
     }
     await render(focus);
   } catch (err) { button.disabled = false; fail(err); }

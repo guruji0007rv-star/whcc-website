@@ -4,7 +4,7 @@ import { FIRST, voted, canVote, need, effects } from './flow.js';
 import { S, L, $, esc, opt, btn, card, list, field, area, select, submit, when, say, write, log, newId, uid, isMember, canC, inC, isPres, myTeam, isStaff, suspended } from './ui.js';
 
 const COUNTRIES = [['India', '91', 'भारत'], ['Pakistan', '92', 'पाकिस्तान'], ['Bangladesh', '880', 'बांग्लादेश'], ['Nepal', '977', 'नेपाल'], ['Afghanistan', '93', 'अफ़ग़ानिस्तान']];
-const countryOpts = cur => opt('', '-', '') + COUNTRIES.map(([n, c, h]) => opt(n, `${L(n, h)} (+${c})`, cur)).join('');
+const countryOpts = cur => COUNTRIES.map(([n, c, h]) => opt(n, `${L(n, h)} (+${c})`, cur)).join('');
 const COMMITTEES = { registration: ['Registration committee', 'पंजीकरण कमेटी'], match: ['Match committee', 'मैच कमेटी'], complaint: ['Complaint committee', 'शिकायत कमेटी'], constitution: ['Constitution committee', 'संविधान कमेटी'] };
 export const cname = k => L(...COMMITTEES[k]);
 export const POSITIONS = { captain: ['Captain', 'कप्तान'], vice: ['Vice captain', 'उप-कप्तान'], bat: ['Batsman', 'बल्लेबाज़'], bowl: ['Bowler', 'गेंदबाज़'], all: ['All-rounder', 'ऑलराउंडर'] };
@@ -33,7 +33,7 @@ export async function proposals() {
 }
 export async function pendingCount() {
   if (!S.user || !isStaff()) return 0;
-  return (await proposals()).filter(p => canVote(p, S.board, uid())).length;
+  return (await proposals()).filter(p => p.status === 'open' && (S.owner || canVote(p, S.board, uid()))).length;
 }
 export function newProposal(type, extra) {
   return { type, by: uid(), byName: S.me?.name || S.user.name, subject: '', subjectName: '', team: '', data: {}, reason: '', note: '', reply: '',
@@ -66,11 +66,11 @@ async function details(p, ms, teams) {
   if (p.note) body += `<p>${esc(L('Note', 'टिप्पणी'))}: ${esc(p.note)}</p>`;
   if (p.type === 'membership' && p.status === 'open' && (canC('registration') || isPres())) {
     const x = await S.store.get('private', p.subject);
-    if (x) body += `<dl><dt>${esc(t('fullName'))}</dt><dd>${esc(x.name)}</dd><dt>${esc(L('Gamer ID', 'गेमर ID'))}</dt><dd>${esc(x.gid)}</dd><dt>${esc(L('City and country', 'शहर और देश'))}</dt><dd>${esc(x.city)}, ${esc(x.country)}</dd><dt>${esc(L('WhatsApp number', 'WhatsApp नंबर'))}</dt><dd>+${esc(x.phone)}</dd><dt>${esc(L('Code this number must send', 'इस नंबर से आने वाला कोड'))}</dt><dd>${esc(x.code)}</dd></dl>`;
+    if (x) body += `<dl><dt>${esc(t('fullName'))}</dt><dd>${esc(x.name)}</dd><dt>${esc(L('City and country', 'शहर और देश'))}</dt><dd>${esc(x.city)}, ${esc(x.country)}</dd><dt>${esc(L('WhatsApp number', 'WhatsApp नंबर'))}</dt><dd>+${esc(x.phone)}</dd></dl>`;
   }
+  if (p.type === 'membership' && p.codeOk) body += `<p><strong>${esc(L('WhatsApp number is verified.', 'WhatsApp नंबर verify हो चुका है।'))}</strong></p>`;
   if (p.type === 'resign' && p.status === 'open') {
-    const gid = ms.find(m => m.id === p.subject)?.gid;
-    if ((await S.store.list('squads')).some(q => q.players.some(k => k.id === gid))) body += `<p><strong>${esc(L('Warning: this player is in a tournament squad.', 'ध्यान दें: यह खिलाड़ी किसी टूर्नामेंट के स्क्वॉड में है।'))}</strong></p>`;
+    if ((await S.store.list('squads')).some(q => q.players.some(k => k.id === p.subject))) body += `<p><strong>${esc(L('Warning: this player is in a tournament squad.', 'ध्यान दें: यह खिलाड़ी किसी टूर्नामेंट के स्क्वॉड में है।'))}</strong></p>`;
   }
   if (p.type === 'article') {
     const old = await S.store.get('constitution', d.artId);
@@ -83,40 +83,52 @@ async function details(p, ms, teams) {
 async function proposalCard(p, ms, teams) {
   const label = `${tn(p.type)} ${p.subjectName || p.data.name || p.data.titleEn || ''}`;
   let actions = '';
-  const mine = canVote(p, S.board, uid()), force = S.owner && p.status === 'open';
+  const force = S.owner && p.status === 'open', mine = !force && canVote(p, S.board, uid());
   if (mine || force) {
     let pick = '';
     if (p.type === 'teamAdd' && (force || p.stage === 'pres')) pick = select(`md-${p.id}`, L('Managing Director of this team', 'इस टीम का मैनेजिंग डायरेक्टर'), 'md', memberOpts(ms, m => !S.board.mds[m.id]), '');
+    if (mine && p.type === 'membership' && !p.codeOk) pick += field(`cd-${p.id}`, `${L('Code received on WhatsApp from', 'WhatsApp पर आया कोड, भेजने वाला')} ${p.subjectName}`, 'code', 'maxlength="10" autocapitalize="characters" autocomplete="off" spellcheck="false"');
     actions = `<form data-form="vote" data-id="${esc(p.id)}">${pick}${field(`n-${p.id}`, L('Note (needed to reject)', 'टिप्पणी (मना करने के लिए ज़रूरी)'), 'note', 'maxlength="300"')}<div class="row">
-${mine ? `<button class="go" value="yes" aria-label="${esc(`${p.type === 'membership' ? L('Number received, approve', 'नंबर मिल गया, मंज़ूर करें') : t('approve')}: ${label}`)}">${esc(p.type === 'membership' ? L('Number received, approve', 'नंबर मिल गया, मंज़ूर करें') : t('approve'))}</button><button class="bad" value="no" aria-label="${esc(`${t('reject')}: ${label}`)}">${esc(t('reject'))}</button>` : ''}
-${force ? `<button value="force" aria-label="${esc(`${L('Owner: approve now', 'Owner: अभी मंज़ूर करें')}: ${label}`)}">${esc(L('Owner: approve now', 'Owner: अभी मंज़ूर करें'))}</button>${mine ? '' : `<button class="bad" value="kill" aria-label="${esc(`${L('Owner: reject', 'Owner: नामंज़ूर')}: ${label}`)}">${esc(L('Owner: reject', 'Owner: नामंज़ूर'))}</button>`}` : ''}</div></form>`;
+<button class="go" value="${force ? 'force' : 'yes'}" aria-label="${esc(`${t('approve')}: ${label}`)}">${esc(t('approve'))}</button><button class="bad" value="${force ? 'kill' : 'no'}" aria-label="${esc(`${t('reject')}: ${label}`)}">${esc(t('reject'))}</button></div></form>`;
   }
-  if (p.subject === uid() && p.type === 'discipline' && p.status === 'open') actions += `<form data-form="reply" data-id="${esc(p.id)}">${area(`r-${p.id}`, L('Your reply', 'आपका जवाब'), 'reply', 'required maxlength="500"', p.reply)}${submit(L('Send reply', 'जवाब भेजें'))}</form>`;
+  if (p.subject === uid() && p.type === 'discipline' && p.status === 'open') actions += `<form data-form="reply" data-id="${esc(p.id)}">${area(`r-${p.id}`, L('Your reply', 'आपका जवाब'), 'reply', 'data-req maxlength="500"', p.reply)}${submit(L('Send reply', 'जवाब भेजें'))}</form>`;
   return `<li class="card"><h3>${esc(tn(p.type))}</h3><p><strong>${esc(statusText(p))}</strong><br><span class="note">${esc(L('Sent by', 'भेजने वाला'))}: ${esc(p.byName)}, ${esc(when(p.at))}</span></p>${await details(p, ms, teams)}${actions}</li>`;
 }
 const cards = async (ps, ms, teams) => list(await Promise.all(ps.map(p => proposalCard(p, ms, teams))));
 
+// Naye members ko badhaai: WhatsApp khulta hai, Send committee wala dabata hai.
+async function welcome(all) {
+  if (!canC('registration')) return '';
+  const done = all.filter(p => p.type === 'membership' && p.status === 'done').slice(0, 10), items = [];
+  for (const p of done) {
+    const x = await S.store.get('private', p.subject);
+    if (!x) continue;
+    const text = `Mubarak ho ${x.name}! Aap WHCC (World Hand Cricket Control Board) ke official member ban gaye hain. Congratulations, you are now an official WHCC member. ${location.origin + location.pathname}`;
+    items.push(`<li><a class="btn" href="${esc(wa(text, x.phone))}" target="_blank" rel="noopener">${esc(L(`Send congratulations to ${x.name} on WhatsApp`, `${x.name} को WhatsApp पर बधाई भेजें`))}</a></li>`);
+  }
+  return items.length ? card(L('New members: send congratulations', 'नए सदस्य: बधाई भेजें'), `<ul class="ranks">${items.join('')}</ul>`) : '';
+}
 async function membershipPage() {
   const req = await S.store.get('proposals', `membership_${uid()}`), x = await S.store.get('private', uid());
-  const contact = await S.store.get('settings', 'contact');
+  const receivers = (await S.store.get('settings', 'verifiers'))?.list || [];
   let out = '';
   if (req?.status === 'open' && x) {
     const msg = `WHCC code ${x.code}. ${L('Name', 'नाम')}: ${x.name}. ${siteLink()}`;
     out += card(L('Your membership request', 'आपकी सदस्यता की request'), `<p><strong>${esc(statusText(req))}</strong></p>
 <p>${esc(L(`Now verify your number: send the code from WhatsApp number +${x.phone}.`, `अब नंबर verify करें: WhatsApp नंबर +${x.phone} से कोड भेजें।`))} ${esc(L('Code', 'कोड'))}: <strong>${esc(x.code)}</strong></p>
-<p><a class="btn" href="${esc(wa(msg, contact?.number || ''))}" target="_blank" rel="noopener">${esc(L('Send code on WhatsApp', 'WhatsApp पर कोड भेजें'))}</a></p>${contact?.number ? '' : `<p class="note">${esc(L('Choose a registration committee member in WhatsApp.', 'WhatsApp में पंजीकरण कमेटी के सदस्य को चुनें।'))}</p>`}`);
+<h3>${esc(L('Send the code to one of these', 'इनमें से किसी एक को कोड भेजें'))}</h3>${(receivers.length ? receivers : [{ name: '', number: '' }]).map(r => `<p><a class="btn" href="${esc(wa(msg, r.number))}" target="_blank" rel="noopener">${esc(r.name ? L(`Send code to ${r.name} on WhatsApp`, `${r.name} को WhatsApp पर कोड भेजें`) : L('Send code on WhatsApp', 'WhatsApp पर कोड भेजें'))}</a></p>`).join('')}`);
   } else {
     if (req?.status === 'rejected') out += card(L('Request rejected', 'Request नामंज़ूर'), `<p>${esc(req.note)}</p>`);
-    const code = COUNTRIES.find(c => c[0] === x?.country)?.[1] || '';
+    const dial = x?.dial || 'India', code = COUNTRIES.find(c => c[0] === dial)[1];
     out += `<form data-form="apply" class="card"><h2>${esc(L('Become a WHCC member', 'WHCC के सदस्य बनें'))}</h2>
-${field('aName', t('fullName'), 'name', 'required maxlength="60" autocomplete="name"', x?.name || S.user.name)}
-${field('aGid', L('Gamer ID number (from the match app)', 'गेमर ID नंबर (मैच वाली app का)'), 'gid', 'required maxlength="40" autocapitalize="off" autocomplete="off" spellcheck="false"', x?.gid)}
-${field('aCity', L('City', 'शहर'), 'city', 'required maxlength="40"', x?.city)}
-${select('aCountry', L('Country and code', 'देश और कोड'), 'country', countryOpts(x?.country))}
-${field('aPhone', L('WhatsApp number (without country code)', 'WhatsApp नंबर (देश कोड के बिना)'), 'phone', 'required inputmode="numeric" pattern="[0-9]{7,11}" maxlength="11" autocomplete="tel-national"', x?.phone?.slice(code.length))}
+${field('aName', t('fullName'), 'name', 'data-req maxlength="60" autocomplete="name"', x?.name || S.user.name)}
+${field('aCity', L('City', 'शहर'), 'city', 'data-req maxlength="40"', x?.city)}
+${field('aCountry', L('Country', 'देश'), 'country', 'data-req maxlength="40" autocomplete="country-name"', x?.country || L('India', 'भारत'))}
+${select('aDial', L('Phone country code', 'फ़ोन का देश कोड'), 'dial', countryOpts(dial))}
+${field('aPhone', L('WhatsApp number (without country code)', 'WhatsApp नंबर (देश कोड के बिना)'), 'phone', 'data-req inputmode="numeric" maxlength="11" autocomplete="tel-national"', x?.phone?.slice(code.length))}
 <p><a href="#constitution">${esc(L('Read the rules and privacy', 'नियम और privacy पढ़ें'))}</a></p>
-<p class="note">${esc(L('Your number, city and Gamer ID are shown to you, the President, the registration committee and your team MD. The site owner can see the database.', 'आपका नंबर, शहर और गेमर ID आपको, प्रेसिडेंट, पंजीकरण कमेटी और आपकी टीम के MD को दिखते हैं। साइट का मालिक database देख सकता है।'))}</p>
-<label class="check"><input type="checkbox" name="agree" required> ${esc(L('I have read and agree to all WHCC rules, regulations and the privacy policy. If I am under 18, I have my parent’s permission.', 'मैंने WHCC के सारे rules, regulations और privacy policy पढ़ ली है और सहमत हूँ। 18 से कम हूँ तो माता-पिता की इजाज़त से।'))}</label>
+<p class="note">${esc(L('Your number and city are shown to you, the President, the registration committee and your team MD. The site owner can see the database.', 'आपका नंबर और शहर आपको, प्रेसिडेंट, पंजीकरण कमेटी और आपकी टीम के MD को दिखते हैं। साइट का मालिक database देख सकता है।'))}</p>
+<label class="check"><input type="checkbox" name="agree" data-req> ${esc(L('I have read and agree to all WHCC rules, regulations and the privacy policy. If I am under 18, I have my parent’s permission.', 'मैंने WHCC के सारे rules, regulations और privacy policy पढ़ ली है और सहमत हूँ। 18 से कम हूँ तो माता-पिता की इजाज़त से।'))}</label>
 ${submit(t('submit'))}</form>`;
   }
   return out;
@@ -130,13 +142,13 @@ export const pages = {
     if (!m) return out + await membershipPage();
     if (m.status === 'banned') {
       const appeal = await S.store.get('proposals', `appeal_${uid()}`);
-      return out + `<p><strong>${esc(L('You are banned from WHCC.', 'आपको WHCC से बैन किया गया है।'))}</strong></p>` + (appeal ? `<p>${esc(L('Appeal', 'अपील'))}: ${esc(statusText(appeal))}</p>` : `<form data-form="appeal" class="card">${area('ap', L('Appeal (only once)', 'अपील (सिर्फ़ एक बार)'), 'reason', 'required maxlength="500"')}${submit(t('submit'))}</form>`);
+      return out + `<p><strong>${esc(L('You are banned from WHCC.', 'आपको WHCC से बैन किया गया है।'))}</strong></p>` + (appeal ? `<p>${esc(L('Appeal', 'अपील'))}: ${esc(statusText(appeal))}</p>` : `<form data-form="appeal" class="card">${area('ap', L('Appeal (only once)', 'अपील (सिर्फ़ एक बार)'), 'reason', 'data-req maxlength="500"')}${submit(t('submit'))}</form>`);
     }
     const teams = await teamsAll(), team = teams.find(x => x.id === m.teamId), mine = (await proposals()).filter(p => p.subject === uid() || p.by === uid()).sort((a, b) => b.at - a.at);
     out += `<p><strong>${esc(L('Official WHCC member', 'WHCC के official सदस्य'))}</strong><br>${esc(t('team'))}: ${esc(team?.name || L('No team', 'कोई टीम नहीं'))}${m.position ? `<br>${esc(posName(m.position))}` : ''}${suspended(m) ? `<br><strong>${esc(L('Suspended till', 'निलंबित, तारीख़ तक'))} ${esc(when(m.until))}</strong>` : ''}</p>`;
     const busy = type => mine.some(p => p.type === type && p.status === 'open');
     if (!m.teamId && !suspended(m) && !busy('join')) out += `<form data-form="join" class="card"><h2>${esc(L('Join a team', 'टीम में शामिल हों'))}</h2>${select('jt', t('team'), 'team', opt('', '-', '') + teams.filter(x => x.status === 'active').map(x => opt(x.id, x.name)).join(''))}${submit(L('Send request', 'Request भेजें'))}</form>`;
-    if (m.teamId && !myTeam() && !busy('resign')) out += `<form data-form="resign" class="card"><h2>${esc(L('Resign from team', 'टीम से इस्तीफ़ा'))}</h2>${area('rs', L('Reason', 'वजह'), 'reason', 'required maxlength="500"')}${submit(L('Send resignation', 'इस्तीफ़ा भेजें'), 'bad')}</form>`;
+    if (m.teamId && !myTeam() && !busy('resign')) out += `<form data-form="resign" class="card"><h2>${esc(L('Resign from team', 'टीम से इस्तीफ़ा'))}</h2>${area('rs', L('Reason', 'वजह'), 'reason', 'data-req maxlength="500"')}${submit(L('Send resignation', 'इस्तीफ़ा भेजें'), 'bad')}</form>`;
     if (mine.some(p => p.status === 'open')) out += tellCommittee(`${S.user.name}: ${tn(mine.find(p => p.status === 'open').type)}`);
     return out + `<h2>${esc(L('My requests', 'मेरी requests'))}</h2>${await cards(mine, await members(), teams)}`;
   },
@@ -145,7 +157,7 @@ export const pages = {
     const ms = await members(), teams = await teamsAll(), all = (await proposals()).sort((a, b) => b.at - a.at);
     const open = all.filter(p => p.status === 'open' && (canVote(p, S.board, uid()) || S.owner));
     const other = all.filter(p => !open.includes(p)).slice(0, 30);
-    return `<h1>${esc(L('Requests', 'Requests'))}</h1><h2>${esc(L('Waiting for you', 'आपकी मंज़ूरी के इंतज़ार में'))}: ${open.length}</h2>${await cards(open, ms, teams)}<h2>${esc(L('Others and finished', 'बाकी और पूरी हो चुकी'))}</h2>${await cards(other, ms, teams)}`;
+    return `<h1>${esc(L('Requests', 'Requests'))}</h1>${await welcome(all)}<h2>${esc(L('Waiting for you', 'आपकी मंज़ूरी के इंतज़ार में'))}: ${open.length}</h2>${await cards(open, ms, teams)}<h2>${esc(L('Others and finished', 'बाकी और पूरी हो चुकी'))}</h2>${await cards(other, ms, teams)}`;
   },
 
   async manage() {
@@ -153,7 +165,7 @@ export const pages = {
     const ms = await members(), teams = await teamsAll(), active = teams.filter(x => x.status === 'active');
     let out = `<h1>${esc(t('manage'))}</h1><p><a class="btn" href="#requests">${esc(L('Requests', 'Requests'))}: ${await pendingCount()}</a></p>`;
     const teamOpts = opt('', '-', '') + active.map(x => opt(x.id, x.name)).join('');
-    const teamForm = (kind, title, extra = '') => `<form data-form="${kind}"><h3>${esc(title)}</h3>${field(`${kind}-n`, t('teamName'), 'name', 'required maxlength="40"')}${field(`${kind}-c`, t('country'), 'country', 'required maxlength="40"')}${extra}${submit(title)}</form>`;
+    const teamForm = (kind, title, extra = '') => `<form data-form="${kind}"><h3>${esc(title)}</h3>${field(`${kind}-n`, t('teamName'), 'name', 'data-req maxlength="40"')}${field(`${kind}-c`, t('country'), 'country', 'data-req maxlength="40"')}${extra}${submit(title)}</form>`;
     if (S.owner) {
       const founding = active.filter(x => x.founding).length;
       out += card(L('Owner: founding teams', 'Owner: शुरुआती टीमें'), `<p>${esc(L(`${founding} of 10 added.`, `10 में से ${founding} जुड़ीं।`))}</p>${founding < 10 ? teamForm('founding', L('Add founding team', 'शुरुआती टीम जोड़ें'), select('fmd', t('md'), 'md', memberOpts(ms, m => !S.board.mds[m.id]))) : ''}`);
@@ -161,10 +173,10 @@ export const pages = {
       out += card(L('Owner: committees (testing and start)', 'Owner: कमेटियाँ (testing और शुरुआत)'), holders);
     }
     if (canC('registration')) {
-      const contact = await S.store.get('settings', 'contact');
+      const receivers = (await S.store.get('settings', 'verifiers'))?.list || [];
       out += card(cname('registration'), `${teamForm('teamAdd', L('Propose new team', 'नई टीम का प्रस्ताव'))}
-<form data-form="teamClose"><h3>${esc(L('Close a team', 'टीम बंद करें'))}</h3>${select('tc', t('team'), 'team', teamOpts)}${area('tcr', L('Reason', 'वजह'), 'reason', 'required maxlength="300"')}${submit(L('Propose closing', 'बंद करने का प्रस्ताव'), 'bad')}</form>
-<form data-form="contact"><h3>${esc(L('WhatsApp number that receives codes', 'कोड पाने वाला WhatsApp नंबर'))}</h3>${field('cn', L('With country code, digits only', 'देश कोड के साथ, सिर्फ़ अंक'), 'number', 'inputmode="numeric" pattern="[0-9]{10,14}" maxlength="14"', contact?.number || '')}${submit(t('save'))}</form>`);
+<form data-form="teamClose"><h3>${esc(L('Close a team', 'टीम बंद करें'))}</h3>${select('tc', t('team'), 'team', teamOpts)}${area('tcr', L('Reason', 'वजह'), 'reason', 'data-req maxlength="300"')}${submit(L('Propose closing', 'बंद करने का प्रस्ताव'), 'bad')}</form>
+<form data-form="verifiers"><h3>${esc(L('Committee names and WhatsApp numbers for codes', 'कोड पाने वाले कमेटी सदस्यों के नाम और WhatsApp नंबर'))}</h3>${[0, 1, 2].map(i => `<fieldset><legend>${esc(L(`Person ${i + 1}`, `सदस्य ${i + 1}`))}</legend>${field(`vn${i}`, L('Name', 'नाम'), `name${i}`, 'maxlength="40"', receivers[i]?.name || '')}${field(`vp${i}`, L('WhatsApp number (10 digits means India)', 'WhatsApp नंबर (10 अंक यानी भारत)'), `number${i}`, 'inputmode="numeric" maxlength="14"', receivers[i]?.number || '')}</fieldset>`).join('')}${submit(t('save'), 'go', L('Save names and numbers', 'नाम और नंबर सेव करें'))}</form>`);
     }
     if (myTeam()) {
       const squad = ms.filter(m => m.teamId === myTeam());
@@ -172,9 +184,9 @@ export const pages = {
       for (const m of squad) {
         const x = await S.store.get('private', m.id);
         const req = await S.store.get('proposals', `discipline_${m.id}`);
-        body += `<fieldset><legend>${esc(m.name)}</legend>${x ? `<p>${esc(L('Gamer ID', 'गेमर ID'))}: ${esc(x.gid)}<br>${esc(L('City and country', 'शहर और देश'))}: ${esc(x.city)}, ${esc(x.country)}<br>WhatsApp: +${esc(x.phone)}</p>` : ''}
+        body += `<fieldset><legend>${esc(m.name)}</legend>${x ? `<p>${esc(L('City and country', 'शहर और देश'))}: ${esc(x.city)}, ${esc(x.country)}<br>WhatsApp: +${esc(x.phone)}</p>` : ''}
 <form data-form="position" data-id="${esc(m.id)}">${select(`po-${m.id}`, L('Position', 'पोज़िशन'), 'position', opt('', '-', m.position) + Object.keys(POSITIONS).map(k => opt(k, posName(k), m.position)).join(''), '')}${submit(t('save'), 'go', `${t('save')}: ${m.name}`)}</form>
-${m.id === uid() ? '' : req?.status === 'open' ? `<p>${esc(tn('discipline'))}: ${esc(statusText(req))}</p>` : `<form data-form="discipline" data-id="${esc(m.id)}" data-name="${esc(m.name)}">${select(`da-${m.id}`, L('Action', 'कार्रवाई'), 'action', opt('', '-', '') + Object.entries(ACTIONS).map(([k, v]) => opt(k, L(...v))).join(''))}${field(`du-${m.id}`, L('Suspend till (only for suspension)', 'निलंबन की आख़िरी तारीख़ (सिर्फ़ निलंबन के लिए)'), 'until', 'type="date"')}${area(`dr-${m.id}`, L('Reason', 'वजह'), 'reason', 'required maxlength="500"')}${submit(L('Send to committee', 'कमेटी को भेजें'), 'bad', `${L('Send to committee', 'कमेटी को भेजें')}: ${m.name}`)}</form>`}</fieldset>`;
+${m.id === uid() ? '' : req?.status === 'open' ? `<p>${esc(tn('discipline'))}: ${esc(statusText(req))}</p>` : `<form data-form="discipline" data-id="${esc(m.id)}" data-name="${esc(m.name)}">${select(`da-${m.id}`, L('Action', 'कार्रवाई'), 'action', opt('', '-', '') + Object.entries(ACTIONS).map(([k, v]) => opt(k, L(...v))).join(''))}${field(`du-${m.id}`, L('Suspend till (only for suspension)', 'निलंबन की आख़िरी तारीख़ (सिर्फ़ निलंबन के लिए)'), 'until', 'type="date"')}${area(`dr-${m.id}`, L('Reason', 'वजह'), 'reason', 'data-req maxlength="500"')}${submit(L('Send to committee', 'कमेटी को भेजें'), 'bad', `${L('Send to committee', 'कमेटी को भेजें')}: ${m.name}`)}</form>`}</fieldset>`;
       }
       out += card(t('myTeam'), body + tellCommittee(L('New request from a team MD', 'टीम MD की नई request')));
     }
@@ -183,10 +195,10 @@ ${m.id === uid() ? '' : req?.status === 'open' ? `<p>${esc(tn('discipline'))}: $
 <form data-form="mdChange"><h3>${esc(L('Change the MD of a team', 'टीम का MD बदलें'))}</h3>${select('mt', t('team'), 'team', teamOpts)}${select('mu', L('New MD', 'नया MD'), 'uid', memberOpts(ms, m => !S.board.mds[m.id]))}${submit(L('Send to MDs', 'MD को भेजें'))}</form>`);
     }
     if (myTeam()) out += card(L('MD decisions', 'MD के फ़ैसले'), `<form data-form="vp"><h3>${esc(L('Propose Vice President', 'वाइस प्रेसिडेंट का प्रस्ताव'))}</h3>${select('vu', L('Which MD', 'कौन सा MD'), 'uid', memberOpts(ms, m => !!S.board.mds[m.id]))}${submit(L('Send to MDs', 'MD को भेजें'))}</form>
-<form data-form="removeOfficer"><h3>${esc(L('Remove President or Vice President', 'प्रेसिडेंट या वाइस प्रेसिडेंट को हटाएँ'))}</h3>${select('ro', L('Post', 'पद'), 'office', opt('president', t('president')) + opt('vp', L('Vice President', 'वाइस प्रेसिडेंट')))}${area('ror', L('Reason', 'वजह'), 'reason', 'required maxlength="500"')}${submit(L('Needs two-thirds of MDs', 'दो-तिहाई MD की हाँ चाहिए'), 'bad')}</form>`);
+<form data-form="removeOfficer"><h3>${esc(L('Remove President or Vice President', 'प्रेसिडेंट या वाइस प्रेसिडेंट को हटाएँ'))}</h3>${select('ro', L('Post', 'पद'), 'office', opt('president', t('president')) + opt('vp', L('Vice President', 'वाइस प्रेसिडेंट')))}${area('ror', L('Reason', 'वजह'), 'reason', 'data-req maxlength="500"')}${submit(L('Needs two-thirds of MDs', 'दो-तिहाई MD की हाँ चाहिए'), 'bad')}</form>`);
     if (isPres() || S.owner) {
       const logs = (await S.store.list('log')).sort((a, b) => b.at - a.at).slice(0, 50);
-      out += card(t('logT'), `<ul>${logs.map(l => `<li>${esc(new Date(l.at).toLocaleString())}: ${esc(l.name)}, ${esc(l.what)}</li>`).join('') || `<li>${esc(t('none'))}</li>`}</ul>`);
+      out += card(t('logT'), `<p class="note">${esc(L('Only the President and the owner can see this.', 'यह सिर्फ़ प्रेसिडेंट और owner को दिखता है।'))}</p><details><summary>${esc(L('Show the log', 'लॉग दिखाएँ'))}</summary><ul>${logs.map(l => `<li>${esc(new Date(l.at).toLocaleString())}: ${esc(l.name)}, ${esc(l.what)}</li>`).join('') || `<li>${esc(t('none'))}</li>`}</ul></details>`);
     }
     return out;
   },
@@ -212,9 +224,9 @@ ${m.id === uid() ? '' : req?.status === 'open' ? `<p>${esc(tn('discipline'))}: $
     out += arts.map(a => `<section class="card"><h2 id="art-${esc(a.id)}" tabindex="-1">${esc(title(a))}</h2><p class="pre">${esc(L(a.bodyEn, a.bodyHi || a.bodyEn))}</p><p class="note">${esc(L('In force from', 'लागू होने की तारीख़'))}: ${esc(when(a.updated))}</p>${(a.history || []).length ? `<details><summary>${esc(L('Old versions', 'पुराने version'))}</summary>${a.history.slice().reverse().map(h => `<p><strong>${esc(when(h.at))}</strong>: ${esc(title(h))}</p><p class="pre">${esc(L(h.bodyEn, h.bodyHi || h.bodyEn))}</p><p class="note">${esc(L('Changed because', 'बदलने की वजह'))}: ${esc(h.reason)}</p>`).join('')}</details>` : ''}</section>`).join('');
     if (canC('constitution')) {
       const form = (a, label) => `<details><summary>${esc(label)}</summary><form data-form="article" data-id="${esc(a?.id || '')}">
-${field(`te-${a?.id}`, 'Title (English)', 'titleEn', 'required maxlength="100"', a?.titleEn)}${area(`be-${a?.id}`, 'Text (English)', 'bodyEn', 'required maxlength="5000"', a?.bodyEn)}
+${field(`te-${a?.id}`, 'Title (English)', 'titleEn', 'data-req maxlength="100"', a?.titleEn)}${area(`be-${a?.id}`, 'Text (English)', 'bodyEn', 'data-req maxlength="5000"', a?.bodyEn)}
 ${field(`th-${a?.id}`, 'शीर्षक (हिन्दी)', 'titleHi', 'maxlength="100"', a?.titleHi)}${area(`bh-${a?.id}`, 'पाठ (हिन्दी)', 'bodyHi', 'maxlength="5000"', a?.bodyHi)}
-${field(`wr-${a?.id}`, L('Why this change', 'यह बदलाव क्यों'), 'reason', 'required maxlength="300"')}
+${field(`wr-${a?.id}`, L('Why this change', 'यह बदलाव क्यों'), 'reason', 'data-req maxlength="300"')}
 ${a ? `<label class="check"><input type="checkbox" name="remove"> ${esc(L('Remove this article', 'यह article हटाएँ'))}</label>` : ''}${submit(L('Send to MDs', 'MD को भेजें'))}</form></details>`;
       out += card(cname('constitution'), form(null, L('Write a new article', 'नया article लिखें')) + arts.map(a => form(a, `${L('Change', 'बदलें')}: ${title(a)}`)).join(''));
     }
@@ -232,13 +244,13 @@ ${a ? `<label class="check"><input type="checkbox" name="remove"> ${esc(L('Remov
     const items = all.map(c => {
       const notMe = c.againstUid !== uid();
       let act = '';
-      if (notMe && c.stage === 'committee' && inC('complaint') && !c.yes[uid()]) act = `<form data-form="suggest" data-id="${esc(c.id)}">${area(`sg-${c.id}`, L('Suggested decision', 'सुझाया फ़ैसला'), 'text', 'required maxlength="500"', c.suggestion)}${submit(L('I agree, send', 'मेरी सहमति भेजें'))}</form>`;
-      if (notMe && c.stage !== 'closed' && (isPres() || S.owner) && (c.stage === 'pres' || S.owner)) act += `<form data-form="decide" data-id="${esc(c.id)}">${area(`dc-${c.id}`, L('Final decision', 'आख़िरी फ़ैसला'), 'text', 'required maxlength="500"', c.suggestion)}${submit(L('Give decision', 'फ़ैसला दें'))}</form>`;
+      if (notMe && c.stage === 'committee' && inC('complaint') && !c.yes[uid()]) act = `<form data-form="suggest" data-id="${esc(c.id)}">${area(`sg-${c.id}`, L('Suggested decision', 'सुझाया फ़ैसला'), 'text', 'data-req maxlength="500"', c.suggestion)}${submit(L('I agree, send', 'मेरी सहमति भेजें'))}</form>`;
+      if (notMe && c.stage !== 'closed' && (isPres() || S.owner) && (c.stage === 'pres' || S.owner)) act += `<form data-form="decide" data-id="${esc(c.id)}">${area(`dc-${c.id}`, L('Final decision', 'आख़िरी फ़ैसला'), 'text', 'data-req maxlength="500"', c.suggestion)}${submit(L('Give decision', 'फ़ैसला दें'))}</form>`;
       return `<li class="card"><h3>${esc(L('Against', 'किसके ख़िलाफ़'))}: ${esc(c.against)}</h3><p><strong>${esc(state(c))}</strong><br><span class="note">${esc(c.byName)}, ${esc(when(c.at))}</span></p><p class="pre">${esc(c.text)}</p>${c.suggestion && (committee || pres) ? `<p>${esc(L('Suggested', 'सुझाव'))}: ${esc(c.suggestion)}</p>` : ''}${c.decision ? `<p>${esc(L('Decision', 'फ़ैसला'))}: ${esc(c.decision)}</p>` : ''}${act}</li>`;
     });
     return `<h1>${esc(L('Complaints', 'शिकायतें'))}</h1><form data-form="complaint" class="card"><h2>${esc(L('New complaint', 'नई शिकायत'))}</h2>
 ${select('cu', L('Against whom', 'किसके ख़िलाफ़'), 'uid', opt('other', L('Something else', 'कोई और बात')) + ms.filter(m => m.id !== uid()).map(m => opt(m.id, m.name)).join(''))}
-${area('ct', L('What happened', 'क्या हुआ'), 'text', 'required maxlength="1000"')}${submit(t('submit'))}</form><h2>${esc(L('Complaints list', 'शिकायतों की सूची'))}</h2>${list(items)}`;
+${area('ct', L('What happened', 'क्या हुआ'), 'text', 'data-req maxlength="1000"')}${submit(t('submit'))}</form><h2>${esc(L('Complaints list', 'शिकायतों की सूची'))}</h2>${list(items)}`;
   },
 
   async elections() {
@@ -299,15 +311,12 @@ export const actions = {
 const fail = m => { say(m); return false; };
 export const forms = {
   async apply({ val, d }) {
-    const c = COUNTRIES.find(x => x[0] === val('country')), gid = val('gid'), phone = val('phone');
-    if (!/^[A-Za-z0-9]{4,40}$/.test(gid)) return fail(t('idBad'));
+    const c = COUNTRIES.find(x => x[0] === val('dial')), phone = val('phone');
     if (!c || !/^[0-9]{7,11}$/.test(phone) || !d.has('agree')) return fail(L('Check the country, number and tick box.', 'देश, नंबर और tick box जाँचें।'));
-    const taken = await S.store.get('gamers', gid);
-    if (taken && taken.uid !== uid()) return fail(L('This Gamer ID is already registered.', 'यह गेमर ID पहले से register है।'));
     const code = Math.random().toString(36).slice(2, 8).toUpperCase();
-    await write([['set', 'gamers', gid, { uid: uid() }],
-      ['set', 'private', uid(), { name: val('name'), gid, city: val('city'), country: c[0], phone: c[1] + phone, email: S.user.email, code, agreedAt: Date.now() }],
-      ['set', 'proposals', `membership_${uid()}`, newProposal('membership', { subject: uid(), subjectName: val('name'), data: { gid } })]], 'membership applied');
+    await write([['set', 'private', uid(), { name: val('name'), city: val('city'), country: val('country'), dial: c[0], phone: c[1] + phone, email: S.user.email, code, agreedAt: Date.now() }],
+      ['set', 'proposals', `membership_${uid()}`, newProposal('membership', { subject: uid(), subjectName: val('name') })]], 'membership applied');
+    setTimeout(() => say(L('Request sent. Now send your code on WhatsApp.', 'Request भेज दी गई। अब WhatsApp पर अपना कोड भेजें।')), 200);
   },
   async vote({ f, val, pressed }) {
     let p = await S.store.get('proposals', f.dataset.id);
@@ -318,6 +327,11 @@ export const forms = {
     const change = pressed === 'force' ? { status: 'done' } : pressed === 'kill' ? { status: 'rejected', note } : voted(p, uid(), pressed === 'yes', S.board, note);
     if (change.status === 'done' && p.type === 'teamAdd' && !p.data.mdUid) return fail(L('Choose the Managing Director first.', 'पहले मैनेजिंग डायरेक्टर चुनें।'));
     if (mdUid) change.data = p.data;
+    if (pressed === 'yes' && p.type === 'membership' && !p.codeOk) {
+      const x = await S.store.get('private', p.subject), code = val('code').toUpperCase();
+      if (code !== x?.code) return fail(L('The code does not match. Type the code that came on WhatsApp.', 'कोड मेल नहीं खाता। WhatsApp पर आया कोड लिखें।'));
+      change.codeOk = code;
+    }
     const ops = [['update', 'proposals', p.id, change]];
     if (change.status === 'done') ops.push(...await finalOps(p));
     await write(ops, `${pressed} ${p.type} ${p.subjectName || p.data.name || ''}`);
@@ -350,7 +364,16 @@ export const forms = {
     const team = (await teamsAll()).find(x => x.id === val('team'));
     await send(newId('P'), 'teamClose', { team: team.id, data: { name: team.name }, reason: val('reason'), yes: inC('registration') ? { [uid()]: true } : {} });
   },
-  async contact({ val }) { await write([['set', 'settings', 'contact', { number: val('number') }]], 'contact number changed'); },
+  async verifiers({ val }) {
+    const list = [];
+    for (const i of [0, 1, 2]) {
+      const name = val(`name${i}`), digits = val(`number${i}`).replace(/\D/g, '');
+      if (!name && !digits) continue;
+      if (!name || digits.length < 10 || digits.length > 14) return fail(L(`Person ${i + 1}: write both name and a correct number.`, `सदस्य ${i + 1}: नाम और सही नंबर दोनों लिखें।`));
+      list.push({ name, number: digits.length === 10 ? '91' + digits : digits });
+    }
+    await write([['set', 'settings', 'verifiers', { list }]], 'code receivers changed');
+  },
   async committee({ val }) {
     const committee = val('committee'), op = val('op'), who = val('uid'), has = S.board[committee].includes(who);
     if (op === 'add' && (has || S.board[committee].length >= 3)) return fail(L('Already a member, or 3 members are full.', 'पहले से सदस्य है, या 3 सदस्य पूरे हैं।'));

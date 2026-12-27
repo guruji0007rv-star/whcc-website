@@ -43,7 +43,7 @@ export function effects(p, ctx) {
   const boardOp = change => ['set', 'meta', 'board', { ...b, ...change, via }];
   const mdsWithout = team => Object.fromEntries(Object.entries(b.mds).filter(([, t]) => t !== team));
   switch (p.type) {
-    case 'membership': return [['set', 'members', p.subject, { name: p.subjectName, gid: d.gid, teamId: '', position: '', status: 'member', until: 0, via }]];
+    case 'membership': return [['set', 'members', p.subject, { name: p.subjectName, teamId: '', position: '', status: 'member', until: 0, via }]];
     case 'teamAdd': return [['set', 'teams', p.team, { name: d.name, country: d.country, mdUid: d.mdUid, mdName: d.mdName, status: 'active', via }],
       member(d.mdUid, { teamId: p.team, position: '' }), boardOp({ mds: { ...b.mds, [d.mdUid]: p.team } })];
     case 'teamClose': return [['update', 'teams', p.team, { status: 'closed', via }],
