@@ -68,9 +68,9 @@ function chrome(route) {
   document.documentElement.lang = getLang();
   $('#skip').textContent = t('skip');
   const links = ['home'];
-  if (user) links.push(...(isMember() ? ['rankings', 'tournaments', 'matches', 'teams', 'board', 'elections', 'complaints', 'constitution', 'requests', 'me'] : ['constitution', 'me']));
+  if (user) links.push(...(isMember() ? ['rankings', 'tournaments', 'matches', 'teams', 'registered', 'board', 'elections', 'complaints', 'constitution', 'requests', 'me'] : ['constitution', 'me']));
   if (user && isStaff()) links.push('manage');
-  const names = { elections: L('Election', 'चुनाव'), complaints: L('Complaints', 'शिकायतें'), constitution: L('Constitution', 'संविधान'), requests: L('Requests', 'Requests') };
+  const names = { registered: L('Members', 'सदस्य'), elections: L('Election', 'चुनाव'), complaints: L('Complaints', 'शिकायतें'), constitution: L('Constitution', 'संविधान'), requests: L('Requests', 'Requests') };
   $('#nav').innerHTML = links.map(l => `<a href="#${l}"${route === l ? ' aria-current="page"' : ''}>${esc(names[l] || t(l))}</a>`).join('');
   const lang = `<label class="row" for="lang">${esc(t('language'))} <select id="lang">${opt('en', 'English', getLang())}${opt('hi', 'हिन्दी', getLang())}</select></label>`;
   let auth;
@@ -188,12 +188,13 @@ ${win ? `<p class="card"><strong>${esc(t('champion'))}: ${esc(tname(teams, win))
           inn.bowl.map((b, i) => [i + 1, esc(b.name), `${Math.floor(b.balls / 6)}.${b.balls % 6}`, b.runs, b.wkts]))).join('');
   },
   ...gov.pages,
-  async manage() {
-    let out = await gov.pages.manage();
-    if (!user || !isStaff()) return out;
+  async manage(part) {
+    let out = await gov.pages.manage(part);
+    if (!user || !isStaff() || !part) return out;
     const teams = await loadTeams();
-    if (myTeam() || canC('registration')) out += await squadTools(teams);
-    if (canC('match')) out += await matchTools(teams) + await linkTools(teams) + await rulesTool();
+    if (part === 'team' && myTeam()) out += await squadTools(teams.filter(x => x.id === myTeam()));
+    if (part === 'registration' && canC('registration')) out += await squadTools(teams);
+    if (part === 'match' && gov.canSee('match')) out += canC('match') ? await matchTools(teams) + await linkTools(teams) + await rulesTool() : await matchView(teams) + await linkTools(teams, true);
     return out;
   }
 };
@@ -295,19 +296,26 @@ async function linkPickers(m) {
   return `<h3>${esc(L('Players and members', 'खिलाड़ी और members'))}</h3>${out.join('')}`;
 }
 // Sirf match committee aur owner: bina jude khiladi, aur jude hue.
-async function linkTools(teams) {
+async function linkTools(teams, readOnly) {
   const linked = await links(), names = await linkedNames(), free = await freeMembers();
   const all = await loadMatches(true);
   const stats = playerStats(all).map(p => ({ ...p, csv: p.name, last: all.find(m => playerIds(m).has(p.id))?.playedOn || '' }));
   const open = stats.filter(p => !linked.has(p.id)).sort((a, b) => a.csv.localeCompare(b.csv));
-  const unlinked = list(open.map(p => `<li class="card"><h3>${esc(p.csv)}</h3><p>${esc(t('team'))}: ${esc(teams.find(x => x.id === p.teamId)?.name || '?')}<br>${esc(t('mt'))}: ${p.matches}, ${esc(t('runs'))}: ${p.runs}, ${esc(t('wkts'))}: ${p.wkts}<br>${esc(L('Last match', 'आख़िरी मैच'))}: ${esc(p.last)}</p>
-<form data-form="link" data-id="${esc(p.id)}">${memberPick(`lk-${p.id}`, 'uid', L('Member', 'सदस्य'), free)}${submit(L('Link', 'जोड़ें'), 'go', `${L('Link', 'जोड़ें')}: ${p.csv}`)}</form></li>`));
+  const unlinked = list(open.map(p => `<li class="card"><h3>${esc(p.csv)}</h3><p>${esc(t('team'))}: ${esc(teams.find(x => x.id === p.teamId)?.name || '?')}<br>${esc(t('mt'))}: ${p.matches}, ${esc(t('runs'))}: ${p.runs}, ${esc(t('wkts'))}: ${p.wkts}<br>${esc(L('Last match', 'आख़िरी मैच'))}: ${esc(p.last)}</p>${readOnly ? '' : `<form data-form="link" data-id="${esc(p.id)}">${memberPick(`lk-${p.id}`, 'uid', L('Member', 'सदस्य'), free)}${submit(L('Link', 'जोड़ें'), 'go', `${L('Link', 'जोड़ें')}: ${p.csv}`)}</form>`}</li>`));
   const done = [...linked.keys()].map(gid => {
     const label = `${stats.find(p => p.id === gid)?.csv || gid} = ${names.get(gid) || '?'}`;
-    return `<li><p>${esc(label)}</p>${btn('unlink', L('Remove link', 'जोड़ हटाएँ'), { id: gid }, 'bad', `${L('Remove link', 'जोड़ हटाएँ')}: ${label}`)}</li>`;
+    return `<li><p>${esc(label)}</p>${readOnly ? '' : btn('unlink', L('Remove link', 'जोड़ हटाएँ'), { id: gid }, 'bad', `${L('Remove link', 'जोड़ हटाएँ')}: ${label}`)}</li>`;
   });
   return card(`${L('Players not linked to a member', 'बिना जुड़े खिलाड़ी')}: ${open.length}`, unlinked) +
     card(L('Linked players', 'जुड़े हुए खिलाड़ी'), `<details><summary>${esc(L('Show the list', 'सूची दिखाएँ'))}: ${done.length}</summary><ul>${done.join('')}</ul></details>`);
+}
+// President aur MD ke liye: sirf dekhna.
+async function matchView(teams) {
+  const ts = (await store.list('tournaments')).filter(x => !x.test), ms = await gov.members();
+  const who = id => ms.find(k => k.id === id)?.name || L('Owner', 'Owner');
+  const matches = (await loadMatches(true)).slice(0, 20);
+  return card(t('tournaments'), list(ts.map(x => `<li class="card"><p><a href="#tournament/${esc(x.id)}">${esc(x.name)}</a> (${esc(t(x.format))})</p></li>`))) +
+    card(L('Match uploads and checks', 'Match upload और जाँच'), list(matches.map(m => `<li class="card"><h3>${esc(tname(teams, m.teamIds[0]))} v ${esc(tname(teams, m.teamIds[1]))}</h3><p>${esc(m.playedOn)}<br>${esc(L('Uploaded by', 'Upload किया'))}: ${esc(who(m.by))}<br>${m.status === 'pending' ? esc(L('Waiting for second check', 'दूसरी जाँच के इंतज़ार में')) : m.confirmedBy ? `${esc(L('Checked by', 'जाँचा'))}: ${esc(who(m.confirmedBy))}` : ''}</p></li>`)));
 }
 async function matchTools(teams) {
   const ts = (await store.list('tournaments')).filter(x => owner || !x.test);
@@ -368,7 +376,9 @@ async function render(focus) {
 const AUTH_HELP = {
   'auth/popup-blocked': ['The browser blocked the sign-in window. Allow pop-ups for this site and try again.', 'Browser ने sign in वाली window रोक दी। इस site के लिए pop-up चालू करके दोबारा कोशिश करें।'],
   'auth/popup-closed-by-user': ['The sign-in window closed before sign-in finished. Try again.', 'Sign in पूरा होने से पहले window बंद हो गई। दोबारा कोशिश करें।'],
-  'auth/network-request-failed': ['Network problem. Check the internet and try again.', 'Network की दिक्कत। Internet जाँचकर दोबारा कोशिश करें।']
+  'auth/network-request-failed': ['Network problem. Check the internet and try again.', 'Network की दिक्कत। Internet जाँचकर दोबारा कोशिश करें।'],
+  'auth/internal-error': ['Sign in could not open. Close the site and open it again, then sign in.', 'Sign in nahi khul paya. Site band karke dobara kholo, phir sign in karo.'],
+  'auth/unauthorized-domain': ['This address is not allowed for sign in yet. Add it in Firebase Authentication settings.', 'Ye address sign in ke liye allowed nahi hai. Firebase Authentication ki settings mein jodo.']
 };
 const fail = e => {
   console.error(e);
@@ -390,6 +400,8 @@ document.addEventListener('click', async e => {
     if (act === 'copy') return await copy(copies[b.dataset.i]);
     if (act === 'backup') { await backup(id); return say(t('backedUp')); }
     if (['delMatch', 'delFixture', 'delTour', 'ownerDrop', 'declare', 'unlink'].includes(act)) if (!confirm(t('sure'))) return;
+    // Ye buttons page dobara nahi banate, warna likha hua text, recording aur khuli jankari mit jati hai.
+    if (['who', 'voiceRec', 'voicePlay'].includes(act)) return await gov.actions[act](b.dataset);
     b.disabled = true;
     if (gov.actions[act]) await gov.actions[act](b.dataset);
     if (act === 'cancelDraft') draft = null;

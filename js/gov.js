@@ -1,11 +1,20 @@
 // WHCC ka kaam-kaaj: membership, requests, committees, teams, shikayat, chunav, constitution.
 import { t } from './i18n.js';
-import { FIRST, voted, canVote, need, effects } from './flow.js';
+import { FIRST, voted, canVote, stageCommittee, need, effects } from './flow.js';
 import { S, L, $, esc, opt, btn, card, list, field, area, select, submit, when, say, write, log, newId, uid, isMember, canC, inC, isPres, myTeam, isStaff, suspended } from './ui.js';
 
 const COUNTRIES = [['India', '91', 'भारत'], ['Pakistan', '92', 'पाकिस्तान'], ['Bangladesh', '880', 'बांग्लादेश'], ['Nepal', '977', 'नेपाल'], ['Afghanistan', '93', 'अफ़ग़ानिस्तान']];
 const countryOpts = cur => COUNTRIES.map(([n, c, h]) => opt(n, `${L(n, h)} (+${c})`, cur)).join('');
-const COMMITTEES = { registration: ['Registration committee', 'पंजीकरण कमेटी'], match: ['Match committee', 'मैच कमेटी'], complaint: ['Complaint committee', 'शिकायत कमेटी'], constitution: ['Constitution committee', 'संविधान कमेटी'] };
+const COMMITTEES = { registration: ['Registration Managing Committee', 'पंजीकरण मैनेजिंग कमेटी'], match: ['Stats Managing Committee', 'आँकड़े (Stats) मैनेजिंग कमेटी'], constitution: ['Constitution Drafting Managing Committee', 'संविधान मसौदा मैनेजिंग कमेटी'], complaint: ['Queries, Complaints and Discipline Managing Committee', 'सवाल, शिकायत और अनुशासन मैनेजिंग कमेटी'] };
+const DUTIES = {
+  registration: ['New members, WhatsApp number check, teams, team join requests and elections.', 'नए सदस्य, WhatsApp नंबर की जाँच, टीमें, टीम में आने की requests और चुनाव।'],
+  match: ['Tournaments, schedules, match CSV upload and second check, linking players to members, point rules.', 'Tournament, schedule, match CSV upload और दूसरी जाँच, खिलाड़ियों को members से जोड़ना, point के नियम।'],
+  constitution: ['Writes and changes constitution articles. MDs and then the President approve them.', 'संविधान के article लिखती और बदलती है। MD और फिर प्रेसिडेंट मंज़ूरी देते हैं।'],
+  complaint: ['Reads complaints and suggests a decision, and approves action on players and ban appeals. The President gives the final decision.', 'शिकायतें पढ़कर फ़ैसला सुझाती है, और खिलाड़ी पर कार्रवाई व बैन की अपील को मंज़ूरी देती है। आख़िरी फ़ैसला प्रेसिडेंट देते हैं।']
+};
+// President, MD aur owner sab committees dekh sakte hain; kaam sirf us committee ke member aur owner.
+export const seesAll = () => S.owner || isPres() || !!myTeam();
+export const canSee = k => seesAll() || inC(k);
 export const cname = k => L(...COMMITTEES[k]);
 export const POSITIONS = { captain: ['Captain', 'कप्तान'], vice: ['Vice captain', 'उप-कप्तान'], bat: ['Batsman', 'बल्लेबाज़'], bowl: ['Bowler', 'गेंदबाज़'], all: ['All-rounder', 'ऑलराउंडर'] };
 export const posName = k => POSITIONS[k] ? L(...POSITIONS[k]) : '';
@@ -44,7 +53,7 @@ function statusText(p) {
   if (p.status === 'rejected') return L('Rejected', 'नामंज़ूर');
   if (p.ends && Date.now() > p.ends && p.stage === 'mds') return L('Time over, not approved', 'समय ख़त्म, मंज़ूर नहीं हुआ');
   const n = need(p.type, p.stage, Object.keys(S.board.mds).length);
-  if (p.stage === 'reg') return L(`With registration committee: ${Object.keys(p.yes).length} of ${n} approvals`, `पंजीकरण कमेटी के पास: ${n} में से ${Object.keys(p.yes).length} मंज़ूरी`);
+  if (p.stage === 'reg') return L(`With ${cname(stageCommittee(p.type))}: ${Object.keys(p.yes).length} of ${n} approvals`, `${cname(stageCommittee(p.type))} के पास: ${n} में से ${Object.keys(p.yes).length} मंज़ूरी`);
   if (p.stage === 'md') return L('With the team MD', 'टीम के MD के पास');
   if (p.stage === 'mds') return L(`With all MDs: ${Object.keys(p.mdYes).length} of ${n} approvals`, `सभी MD के पास: ${n} में से ${Object.keys(p.mdYes).length} मंज़ूरी`);
   return L('With the President', 'प्रेसिडेंट के पास');
@@ -134,6 +143,50 @@ ${submit(t('submit'))}</form>`;
   return out;
 }
 
+// Jo shikayatein is user ko dikh sakti hain: apni, committee ki, President ko sab, MD ko apne khilaaf wali chhodkar.
+async function complaintList() {
+  let all = await S.store.list('complaints', 'by', uid());
+  if (isPres() || S.owner) all = await S.store.list('complaints');
+  else {
+    if (inC('complaint')) all = [...all, ...await S.store.list('complaints', 'kind', 'normal')];
+    if (myTeam()) try { all = [...all, ...await S.store.list('complaints', 'againstUid', uid(), '!=')]; } catch (e) { console.error(e); }
+  }
+  return [...new Map(all.map(c => [c.id, c])).values()].sort((a, b) => b.at - a.at);
+}
+
+// Har committee ka haal: kaun member hai aur kya kaam chal raha hai. Isme koi badlav nahi hota.
+async function overview(k, ms, teams) {
+  const holders = S.board[k].map(id => `<li>${esc(nameOf(ms, id))}</li>`).join('') || `<li>${esc(t('none'))}</li>`;
+  let out = `<p>${esc(L(...DUTIES[k]))}</p>${canC(k) ? '' : `<p class="note">${esc(L('You can only view. Only members of this committee can make changes.', 'आप सिर्फ़ देख सकते हैं। बदलाव सिर्फ़ इस कमेटी के सदस्य कर सकते हैं।'))}</p>`}` +
+    card(L('Members of this committee', 'इस कमेटी के सदस्य'), `<ul>${holders}</ul>`);
+  const who = o => Object.keys(o || {}).map(id => nameOf(ms, id)).join(', ');
+  const requests = async types => {
+    const all = (await proposals()).filter(p => types.includes(p.type)).sort((a, b) => b.at - a.at).slice(0, 20);
+    return card(L('Requests and their status', 'Requests और उनकी हालत'), list(all.map(p => {
+      const team = teams.find(x => x.id === p.team)?.name;
+      return `<li class="card"><h3>${esc(tn(p.type))}: ${esc(p.subjectName || p.data?.name || team || '')}</h3><p>${esc(statusText(p))}${who(p.yes) ? `<br>${esc(L('Approved by committee member', 'कमेटी सदस्य की मंज़ूरी'))}: ${esc(who(p.yes))}` : ''}${who(p.no) ? `<br>${esc(L('Rejected by', 'नामंज़ूर किया'))}: ${esc(who(p.no))}` : ''}</p></li>`;
+    })));
+  };
+  const open = (href, label) => `<p><a class="btn" href="#${href}">${esc(label)}</a></p>`;
+  if (k === 'registration') {
+    if (canC(k)) out += open('requests', L('Open requests to approve', 'मंज़ूरी के लिए requests खोलें'));
+    out += await requests(['membership', 'join', 'resign', 'teamAdd', 'teamClose']);
+  }
+  if (k === 'constitution') {
+    out += open('constitution', canC(k) ? L('Write or change articles', 'article लिखें या बदलें') : L('Read the constitution', 'संविधान पढ़ें'));
+    out += await requests(['article']);
+  }
+  if (k === 'complaint') {
+    if (canC(k) || seesAll()) {
+      const all = await complaintList(), n = stage => all.filter(c => c.stage === stage).length;
+      out += card(L('Complaints now', 'अभी की शिकायतें'), `<p>${esc(L('With the committee', 'कमेटी के पास'))}: ${n('committee')}<br>${esc(L('With the President', 'प्रेसिडेंट के पास'))}: ${n('pres')}<br>${esc(L('Decided', 'फ़ैसला हो गया'))}: ${n('closed')}</p>${open('complaints', L('Open complaints', 'शिकायतें खोलें'))}`);
+    }
+    if (canC(k)) out += open('requests', L('Open requests to approve', 'मंज़ूरी के लिए requests खोलें'));
+    out += await requests(['discipline', 'appeal']);
+  }
+  return out;
+}
+
 export const pages = {
   async me() {
     if (!S.user) return `<h1>${esc(t('me'))}</h1><p>${esc(t('needSign'))}</p>`;
@@ -153,6 +206,35 @@ export const pages = {
     return out + `<h2>${esc(L('My requests', 'मेरी requests'))}</h2>${await cards(mine, await members(), teams)}`;
   },
 
+  async registered() {
+    if (!S.user || !isMember()) return `<h1>${esc(L('Registered members', 'रजिस्टर्ड सदस्य'))}</h1><p>${esc(t('noAccess'))}</p>`;
+    const everyone = await members();
+    const all = everyone.filter(m => m.status === 'member').sort((a, b) => String(a.name).localeCompare(String(b.name)));
+    const banned = everyone.filter(m => m.status === 'banned').sort((a, b) => String(a.name).localeCompare(String(b.name)));
+    const teams = await teamsAll();
+    const teamName = id => teams.find(x => x.id === id)?.name || '';
+    const full = () => S.owner || isPres() || inC('registration') || !!myTeam();
+    const committeeOf = id => Object.keys(COMMITTEES).filter(k => S.board[k].includes(id)).map(k => cname(k)).join(', ');
+    const posOf = m => {
+      const bits = [];
+      if (S.board.president === m.id) bits.push(L('President', 'प्रेसिडेंट'));
+      else if (S.board.vp === m.id) bits.push(L('Vice President', 'उप-प्रेसिडेंट'));
+      if (S.board.mds[m.id]) bits.push(L('MD', 'MD'));
+      const c = committeeOf(m.id);
+      if (c) bits.push(c);
+      if (m.position) bits.push(posName(m.position));
+      return bits.join(', ');
+    };
+    const items = all.map(m => {
+      const team = teamName(m.teamId), pos = posOf(m);
+      const sus = suspended(m) ? `<br><strong>${esc(L('Suspended till', 'निलंबित, तारीख़ तक'))}: ${esc(when(m.until))}</strong>` : '';
+      const line = `<strong>${esc(m.name)}</strong><br>${esc(m.city || '-')}, ${esc(m.country || '-')}${team ? `<br>${esc(L('Team', 'टीम'))}: ${esc(team)}` : ''}${pos ? `<br>${esc(pos)}` : ''}${sus}`;
+      if (!full()) return `<li class="card"><p>${line}</p></li>`;
+      return `<li class="card"><p>${line}</p><div class="row">${btn('who', L('Full detail', 'पूरी जानकारी'), { id: m.id }, 'go', `${L('Full detail', 'पूरी जानकारी')}: ${m.name}`)}</div><div class="note" id="who-${esc(m.id)}" role="region" aria-label="${esc(m.name)}" tabindex="-1"></div></li>`;
+    });
+    return `<h1>${esc(L('Registered members', 'रजिस्टर्ड सदस्य'))}</h1><p class="note">${esc(L('Every registered member can see this list. Full detail is only for the President, MDs, the registration committee and the owner.', 'यह सूची हर रजिस्टर्ड सदस्य देख सकता है। पूरी जानकारी सिर्फ़ प्रेसिडेंट, MD, registration committee और owner देख सकते हैं।'))}</p><p>${esc(L('Members', 'सदस्य'))}: ${all.length}</p>${list(items)}${banned.length ? `<h2>${esc(L('Banned', 'बैन'))}</h2><p>${esc(banned.map(m => m.name).join(', '))}</p>` : ''}`;
+  },
+
   async requests() {
     const ms = await members(), teams = await teamsAll(), all = (await proposals()).sort((a, b) => b.at - a.at);
     const open = all.filter(p => p.status === 'open' && (canVote(p, S.board, uid()) || S.owner));
@@ -160,25 +242,37 @@ export const pages = {
     return `<h1>${esc(L('Requests', 'Requests'))}</h1>${await welcome(all)}<h2>${esc(L('Waiting for you', 'आपकी मंज़ूरी के इंतज़ार में'))}: ${open.length}</h2>${await cards(open, ms, teams)}<h2>${esc(L('Others and finished', 'बाकी और पूरी हो चुकी'))}</h2>${await cards(other, ms, teams)}`;
   },
 
-  async manage() {
+  async manage(part) {
     if (!S.user || !isStaff()) return `<h1>${esc(t('manage'))}</h1><p>${esc(t('noAccess'))}</p>`;
+    const mine = Object.keys(COMMITTEES).filter(canSee);
+    const extra = {};
+    if (myTeam()) extra.team = L('MD work: my team', 'MD का काम: मेरी टीम');
+    if (isPres() || S.owner) extra.president = L('President’s work', 'प्रेसिडेंट का काम');
+    if (S.owner) extra.owner = L('Owner tools', 'Owner के औज़ार');
+    const link = (k, label) => `<li><a class="btn" href="#manage/${k}">${esc(label)}</a></li>`;
+    if (!part) return `<h1>${esc(t('manage'))}</h1><p><a class="btn" href="#requests">${esc(L('Requests', 'Requests'))}: ${await pendingCount()}</a></p>
+<h2>${esc(L('Committees', 'कमेटियाँ'))}</h2><ul class="ranks">${mine.map(k => link(k, cname(k))).join('')}</ul>
+${Object.keys(extra).length ? `<h2>${esc(L('Other work', 'दूसरे काम'))}</h2><ul class="ranks">${Object.entries(extra).map(([k, v]) => link(k, v)).join('')}</ul>` : ''}`;
+    const committee = mine.includes(part);
+    if (!committee && !extra[part]) return `<h1>${esc(t('manage'))}</h1><p>${esc(t('noAccess'))}</p>`;
     const ms = await members(), teams = await teamsAll(), active = teams.filter(x => x.status === 'active');
-    let out = `<h1>${esc(t('manage'))}</h1><p><a class="btn" href="#requests">${esc(L('Requests', 'Requests'))}: ${await pendingCount()}</a></p>`;
+    let out = `<p><a href="#manage">${esc(L('Back to Manage', 'Manage पर वापस'))}</a></p><h1>${esc(committee ? cname(part) : extra[part])}</h1>`;
     const teamOpts = opt('', '-', '') + active.map(x => opt(x.id, x.name)).join('');
-    const teamForm = (kind, title, extra = '') => `<form data-form="${kind}"><h3>${esc(title)}</h3>${field(`${kind}-n`, t('teamName'), 'name', 'data-req maxlength="40"')}${field(`${kind}-c`, t('country'), 'country', 'data-req maxlength="40"')}${extra}${submit(title)}</form>`;
-    if (S.owner) {
+    const teamForm = (kind, title, more = '') => `<form data-form="${kind}"><h3>${esc(title)}</h3>${field(`${kind}-n`, t('teamName'), 'name', 'data-req maxlength="40"')}${field(`${kind}-c`, t('country'), 'country', 'data-req maxlength="40"')}${more}${submit(title)}</form>`;
+    if (committee) out += await overview(part, ms, teams);
+    if (part === 'owner') {
       const founding = active.filter(x => x.founding).length;
       out += card(L('Owner: founding teams', 'Owner: शुरुआती टीमें'), `<p>${esc(L(`${founding} of 10 added.`, `10 में से ${founding} जुड़ीं।`))}</p>${founding < 10 ? teamForm('founding', L('Add founding team', 'शुरुआती टीम जोड़ें'), select('fmd', t('md'), 'md', memberOpts(ms, m => !S.board.mds[m.id]))) : ''}`);
       const holders = Object.keys(COMMITTEES).map(k => `<form data-form="ownerCommittee" data-committee="${k}"><fieldset><legend>${esc(cname(k))}</legend>${S.board[k].map(id => `<p>${esc(nameOf(ms, id))} ${btn('ownerDrop', t('remove'), { id, committee: k }, 'bad', `${t('remove')}: ${nameOf(ms, id)}, ${cname(k)}`)}</p>`).join('')}${S.board[k].length < 3 ? select(`oc-${k}`, L('Add member', 'सदस्य जोड़ें'), 'uid', memberOpts(ms, m => !S.board[k].includes(m.id))) + submit(t('save'), 'go', `${t('save')}: ${cname(k)}`) : ''}</fieldset></form>`).join('');
       out += card(L('Owner: committees (testing and start)', 'Owner: कमेटियाँ (testing और शुरुआत)'), holders);
     }
-    if (canC('registration')) {
+    if (part === 'registration' && canC('registration')) {
       const receivers = (await S.store.get('settings', 'verifiers'))?.list || [];
-      out += card(cname('registration'), `${teamForm('teamAdd', L('Propose new team', 'नई टीम का प्रस्ताव'))}
+      out += card(L('Committee work', 'कमेटी का काम'), `${teamForm('teamAdd', L('Propose new team', 'नई टीम का प्रस्ताव'))}
 <form data-form="teamClose"><h3>${esc(L('Close a team', 'टीम बंद करें'))}</h3>${select('tc', t('team'), 'team', teamOpts)}${area('tcr', L('Reason', 'वजह'), 'reason', 'data-req maxlength="300"')}${submit(L('Propose closing', 'बंद करने का प्रस्ताव'), 'bad')}</form>
 <form data-form="verifiers"><h3>${esc(L('Committee names and WhatsApp numbers for codes', 'कोड पाने वाले कमेटी सदस्यों के नाम और WhatsApp नंबर'))}</h3>${[0, 1, 2].map(i => `<fieldset><legend>${esc(L(`Person ${i + 1}`, `सदस्य ${i + 1}`))}</legend>${field(`vn${i}`, L('Name', 'नाम'), `name${i}`, 'maxlength="40"', receivers[i]?.name || '')}${field(`vp${i}`, L('WhatsApp number (10 digits means India)', 'WhatsApp नंबर (10 अंक यानी भारत)'), `number${i}`, 'inputmode="numeric" maxlength="14"', receivers[i]?.number || '')}</fieldset>`).join('')}${submit(t('save'), 'go', L('Save names and numbers', 'नाम और नंबर सेव करें'))}</form>`);
     }
-    if (myTeam()) {
+    if (part === 'team') {
       const squad = ms.filter(m => m.teamId === myTeam());
       let body = '';
       for (const m of squad) {
@@ -190,13 +284,13 @@ ${m.id === uid() ? '' : req?.status === 'open' ? `<p>${esc(tn('discipline'))}: $
       }
       out += card(t('myTeam'), body + tellCommittee(L('New request from a team MD', 'टीम MD की नई request')));
     }
-    if (isPres() || S.owner) {
+    if (part === 'president') {
       out += card(t('president'), `<form data-form="committee"><h3>${esc(L('Add or remove a committee member', 'कमेटी सदस्य जोड़ें या हटाएँ'))}</h3>${select('pc', L('Committee', 'कमेटी'), 'committee', Object.keys(COMMITTEES).map(k => opt(k, cname(k))).join(''))}${select('po', L('What to do', 'क्या करें'), 'op', opt('add', L('Add', 'जोड़ें')) + opt('remove', L('Remove', 'हटाएँ')))}${select('pu', L('Member', 'सदस्य'), 'uid', memberOpts(ms))}${submit(L('Send to MDs', 'MD को भेजें'))}</form>
 <form data-form="mdChange"><h3>${esc(L('Change the MD of a team', 'टीम का MD बदलें'))}</h3>${select('mt', t('team'), 'team', teamOpts)}${select('mu', L('New MD', 'नया MD'), 'uid', memberOpts(ms, m => !S.board.mds[m.id]))}${submit(L('Send to MDs', 'MD को भेजें'))}</form>`);
     }
-    if (myTeam()) out += card(L('MD decisions', 'MD के फ़ैसले'), `<form data-form="vp"><h3>${esc(L('Propose Vice President', 'वाइस प्रेसिडेंट का प्रस्ताव'))}</h3>${select('vu', L('Which MD', 'कौन सा MD'), 'uid', memberOpts(ms, m => !!S.board.mds[m.id]))}${submit(L('Send to MDs', 'MD को भेजें'))}</form>
+    if (part === 'team') out += card(L('MD decisions', 'MD के फ़ैसले'), `<form data-form="vp"><h3>${esc(L('Propose Vice President', 'वाइस प्रेसिडेंट का प्रस्ताव'))}</h3>${select('vu', L('Which MD', 'कौन सा MD'), 'uid', memberOpts(ms, m => !!S.board.mds[m.id]))}${submit(L('Send to MDs', 'MD को भेजें'))}</form>
 <form data-form="removeOfficer"><h3>${esc(L('Remove President or Vice President', 'प्रेसिडेंट या वाइस प्रेसिडेंट को हटाएँ'))}</h3>${select('ro', L('Post', 'पद'), 'office', opt('president', t('president')) + opt('vp', L('Vice President', 'वाइस प्रेसिडेंट')))}${area('ror', L('Reason', 'वजह'), 'reason', 'data-req maxlength="500"')}${submit(L('Needs two-thirds of MDs', 'दो-तिहाई MD की हाँ चाहिए'), 'bad')}</form>`);
-    if (isPres() || S.owner) {
+    if (part === 'president') {
       const logs = (await S.store.list('log')).sort((a, b) => b.at - a.at).slice(0, 50);
       out += card(t('logT'), `<p class="note">${esc(L('Only the President and the owner can see this.', 'यह सिर्फ़ प्रेसिडेंट और owner को दिखता है।'))}</p><details><summary>${esc(L('Show the log', 'लॉग दिखाएँ'))}</summary><ul>${logs.map(l => `<li>${esc(new Date(l.at).toLocaleString())}: ${esc(l.name)}, ${esc(l.what)}</li>`).join('') || `<li>${esc(t('none'))}</li>`}</ul></details>`);
     }
@@ -235,10 +329,7 @@ ${a ? `<label class="check"><input type="checkbox" name="remove"> ${esc(L('Remov
 
   async complaints() {
     const committee = canC('complaint'), pres = isPres() || S.owner;
-    let all = await S.store.list('complaints', 'by', uid());
-    if (pres) all = await S.store.list('complaints');
-    else if (committee) all = [...all, ...await S.store.list('complaints', 'kind', 'normal')];
-    all = [...new Map(all.map(c => [c.id, c])).values()].sort((a, b) => b.at - a.at);
+    const all = await complaintList();
     const ms = await members();
     const state = c => c.stage === 'closed' ? L('Decided', 'फ़ैसला हो गया') : c.stage === 'pres' || Object.keys(c.yes).length ? L('Being checked', 'जाँच में') : L('Received', 'मिल गई');
     const items = all.map(c => {
@@ -246,11 +337,16 @@ ${a ? `<label class="check"><input type="checkbox" name="remove"> ${esc(L('Remov
       let act = '';
       if (notMe && c.stage === 'committee' && inC('complaint') && !c.yes[uid()]) act = `<form data-form="suggest" data-id="${esc(c.id)}">${area(`sg-${c.id}`, L('Suggested decision', 'सुझाया फ़ैसला'), 'text', 'data-req maxlength="500"', c.suggestion)}${submit(L('I agree, send', 'मेरी सहमति भेजें'))}</form>`;
       if (notMe && c.stage !== 'closed' && (isPres() || S.owner) && (c.stage === 'pres' || S.owner)) act += `<form data-form="decide" data-id="${esc(c.id)}">${area(`dc-${c.id}`, L('Final decision', 'आख़िरी फ़ैसला'), 'text', 'data-req maxlength="500"', c.suggestion)}${submit(L('Give decision', 'फ़ैसला दें'))}</form>`;
-      return `<li class="card"><h3>${esc(L('Against', 'किसके ख़िलाफ़'))}: ${esc(c.against)}</h3><p><strong>${esc(state(c))}</strong><br><span class="note">${esc(c.byName)}, ${esc(when(c.at))}</span></p><p class="pre">${esc(c.text)}</p>${c.suggestion && (committee || pres) ? `<p>${esc(L('Suggested', 'सुझाव'))}: ${esc(c.suggestion)}</p>` : ''}${c.decision ? `<p>${esc(L('Decision', 'फ़ैसला'))}: ${esc(c.decision)}</p>` : ''}${act}</li>`;
+      return `<li class="card"><h3>${esc(L('Against', 'किसके ख़िलाफ़'))}: ${esc(c.against)}</h3><p><strong>${esc(state(c))}</strong><br><span class="note">${esc(c.byName)}, ${esc(when(c.at))}</span></p><p class="pre">${esc(c.text)}</p>${c.suggestion && (committee || pres || myTeam()) ? `<p>${esc(L('Suggested', 'सुझाव'))}: ${esc(c.suggestion)}</p>` : ''}${c.decision ? `<p>${esc(L('Decision', 'फ़ैसला'))}: ${esc(c.decision)}</p>` : ''}${c.voice ? `<div class="row">${btn('voicePlay', L('Play voice message', 'Voice message suno'), { id: c.id }, 'go', L('Play voice message', 'Voice message suno'))}</div>` : ''}${act}</li>`;
     });
     return `<h1>${esc(L('Complaints', 'शिकायतें'))}</h1><form data-form="complaint" class="card"><h2>${esc(L('New complaint', 'नई शिकायत'))}</h2>
 ${select('cu', L('Against whom', 'किसके ख़िलाफ़'), 'uid', opt('other', L('Something else', 'कोई और बात')) + ms.filter(m => m.id !== uid()).map(m => opt(m.id, m.name)).join(''))}
-${area('ct', L('What happened', 'क्या हुआ'), 'text', 'data-req maxlength="1000"')}${submit(t('submit'))}</form><h2>${esc(L('Complaints list', 'शिकायतों की सूची'))}</h2>${list(items)}`;
+${area('ct', L('What happened', 'क्या हुआ'), 'text', 'data-req maxlength="1000"')}
+<label for="cv">${esc(L('Voice message (not needed)', 'Voice message (zaroori nahi)'))}</label>
+<input id="cv" name="voice" type="hidden">
+<div class="row"><button type="button" class="go" data-act="voiceRec" data-target="cv" aria-label="${esc(L('Record a voice message', 'Voice message record karein'))}">${esc(L('Record voice', 'Voice record karein'))}</button></div>
+<p class="note" id="cvNote" role="status" aria-live="polite"></p>
+${submit(t('submit'))}</form><h2>${esc(L('Complaints list', 'शिकायतों की सूची'))}</h2>${list(items)}`;
   },
 
   async elections() {
@@ -288,7 +384,78 @@ async function send(id, type, extra) {
   await write([['set', 'proposals', id, newProposal(type, extra)]], `request sent ${type} ${extra.subjectName || extra.data?.name || ''}`);
 }
 
+let voiceRecorder = null, voiceTimer = null, voiceAudio = null;
 export const actions = {
+  async who({ id }) {
+    const box = document.getElementById('who-' + id);
+    if (!box) return;
+    const ms = await members(), m = ms.find(x => x.id === id);
+    if (!m) return say(L('Member not found.', 'सदस्य नहीं मिला.'));
+    const teams = await teamsAll(), team = teams.find(x => x.id === m.teamId);
+    const committees = Object.keys(COMMITTEES).filter(k => S.board[k].includes(m.id)).map(k => cname(k)).join(', ');
+    let priv = null;
+    try { priv = await S.store.get('private', id); } catch { priv = null; }
+    const rows = [];
+    rows.push(`${L('Name', 'नाम')}: ${m.name}`);
+    rows.push(`${L('City and country', 'शहर और देश')}: ${m.city || priv?.city || '-'}, ${m.country || priv?.country || '-'}`);
+    rows.push(`${L('Team', 'टीम')}: ${team ? team.name : L('No team', 'कोई टीम नहीं')}`);
+    if (S.board.mds[m.id]) rows.push(`${L('Managing Director of', 'MD')}: ${team ? team.name : '-'}`);
+    if (S.board.president === m.id) rows.push(L('President of WHCC', 'WHCC के प्रेसिडेंट'));
+    if (S.board.vp === m.id) rows.push(L('Vice President of WHCC', 'WHCC के उप-प्रेसिडेंट'));
+    if (committees) rows.push(`${L('Committee', 'कमेटी')}: ${committees}`);
+    if (m.position) rows.push(`${L('Position in team', 'टीम में पोज़िशन')}: ${posName(m.position)}`);
+    if (suspended(m)) rows.push(`${L('Suspended till', 'निलंबित, तारीख़ तक')}: ${when(m.until)}`);
+    if (priv?.phone) rows.push(`${L('WhatsApp number', 'WhatsApp नंबर')}: +${priv.phone}`);
+    if (priv?.email) rows.push(`Email: ${priv.email}`);
+    box.innerHTML = `<h3 tabindex="-1">${esc(m.name)}</h3><p>${rows.map(r => esc(r)).join('<br>')}</p>`;
+    box.focus();
+    say(L('Full detail opened.', 'पूरी जानकारी खुल गई.'));
+  },
+  async voiceRec({ target }) {
+    const input = document.getElementById(target), note = document.getElementById(target + 'Note');
+    const tell = m => { if (note) { note.textContent = ''; setTimeout(() => { note.textContent = m; }, 60); } };
+    if (voiceRecorder && voiceRecorder.state === 'recording') { voiceRecorder.stop(); return; }
+    if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) return tell(L('This browser cannot record. Type your complaint instead.', 'Is browser mein recording nahi hoti. Shikayat likh dein.'));
+    let stream;
+    try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); }
+    catch { return tell(L('Microphone permission is needed to record.', 'Record karne ke liye microphone ki ijazat chahiye.')); }
+    const parts = [];
+    voiceRecorder = new MediaRecorder(stream);
+    voiceRecorder.ondataavailable = e => { if (e.data.size) parts.push(e.data); };
+    const label = on => {
+      const b = document.querySelector('[data-act=voiceRec]');
+      if (!b) return;
+      b.textContent = on ? L('Stop recording', 'Recording roko') : L('Record voice', 'Voice record karein');
+      b.setAttribute('aria-label', b.textContent);
+    };
+    voiceRecorder.onstop = () => {
+      label(false);
+      stream.getTracks().forEach(tr => tr.stop());
+      clearTimeout(voiceTimer);
+      const blob = new Blob(parts, { type: voiceRecorder.mimeType || 'audio/webm' });
+      const reader = new FileReader();
+      reader.onload = () => {
+        const url = String(reader.result);
+        if (url.length > 800000) { input.value = ''; return tell(L('Voice is too long. Keep it under one minute.', 'Voice bahut lambi hai. Ek minute se kam rakhein.')); }
+        input.value = url;
+        tell(L('Voice added, ', 'Voice jud gayi, ') + Math.max(1, Math.round(blob.size / 1024)) + ' KB');
+      };
+      reader.readAsDataURL(blob);
+    };
+    voiceRecorder.start();
+    label(true);
+    tell(L('Recording. Press Stop when you finish.', 'Recording chal rahi hai. Ho jaye to Stop dabayein.'));
+    voiceTimer = setTimeout(() => { if (voiceRecorder?.state === 'recording') voiceRecorder.stop(); }, 60000);
+  },
+  async voicePlay({ id }) {
+    const c = await S.store.get('complaints', id);
+    if (!c?.voice) return say(L('No voice message on this complaint.', 'Is shikayat mein voice message nahi hai.'));
+    if (voiceAudio) { voiceAudio.pause(); voiceAudio = null; }
+    voiceAudio = new Audio(c.voice);
+    voiceAudio.onended = () => say(L('Voice message ended.', 'Voice message khatam.'));
+    try { await voiceAudio.play(); say(L('Playing voice message.', 'Voice message chal rahi hai.')); }
+    catch { say(L('Could not play the voice message.', 'Voice message nahi chal payi.')); }
+  },
   async ownerDrop({ id, committee }) { await write([['set', 'meta', 'board', { ...S.board, [committee]: S.board[committee].filter(x => x !== id), via: 'owner' }]], `owner removed ${id} from ${committee}`); },
   async stand({ id }) {
     const e = await S.store.get('elections', id);
@@ -313,9 +480,9 @@ export const forms = {
   async apply({ val, d }) {
     const c = COUNTRIES.find(x => x[0] === val('dial')), phone = val('phone');
     if (!c || !/^[0-9]{7,11}$/.test(phone) || !d.has('agree')) return fail(L('Check the country, number and tick box.', 'देश, नंबर और tick box जाँचें।'));
-    const code = Math.random().toString(36).slice(2, 8).toUpperCase();
+    const code = String(Math.floor(Math.random() * 900) + 100);
     await write([['set', 'private', uid(), { name: val('name'), city: val('city'), country: val('country'), dial: c[0], phone: c[1] + phone, email: S.user.email, code, agreedAt: Date.now() }],
-      ['set', 'proposals', `membership_${uid()}`, newProposal('membership', { subject: uid(), subjectName: val('name') })]], 'membership applied');
+      ['set', 'proposals', `membership_${uid()}`, newProposal('membership', { subject: uid(), subjectName: val('name'), data: { city: val('city'), country: val('country') } })]], 'membership applied');
     setTimeout(() => say(L('Request sent. Now send your code on WhatsApp.', 'Request भेज दी गई। अब WhatsApp पर अपना कोड भेजें।')), 200);
   },
   async vote({ f, val, pressed }) {
@@ -392,10 +559,11 @@ export const forms = {
     await send(newId('P'), 'article', { ends: Date.now() + 7 * 864e5, reason: val('reason'), data: { artId, op: d.has('remove') ? 'remove' : 'save', titleEn: val('titleEn'), titleHi: val('titleHi'), bodyEn: val('bodyEn'), bodyHi: val('bodyHi') } });
   },
   async complaint({ val }) {
+    if (voiceRecorder?.state === 'recording') return say(L('Stop the recording first, then submit.', 'Pehle recording rokein, phir Submit karein.'));
     const who = val('uid'), ms = await members();
     const officer = who !== 'other' && (S.board.mds[who] || ['registration', 'match', 'complaint', 'constitution'].some(k => S.board[k].includes(who)));
     await write([['set', 'complaints', newId('C'), { by: uid(), byName: S.me?.name || S.user.name, againstUid: who === 'other' ? '' : who, against: who === 'other' ? L('Something else', 'कोई और बात') : nameOf(ms, who),
-      text: val('text'), kind: officer ? 'officer' : 'normal', stage: officer ? 'pres' : 'committee', yes: {}, suggestion: '', decision: '', at: Date.now() }]], 'complaint sent');
+      text: val('text'), voice: val('voice') || '', kind: officer ? 'officer' : 'normal', stage: officer ? 'pres' : 'committee', yes: {}, suggestion: '', decision: '', at: Date.now() }]], 'complaint sent');
   },
   async suggest({ f, val }) {
     const c = await S.store.get('complaints', f.dataset.id), yes = { ...c.yes, [uid()]: true };

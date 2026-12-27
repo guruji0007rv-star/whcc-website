@@ -13,9 +13,11 @@ export function need(type, stage, mdCount) {
   if (type === 'removeOfficer') return Math.floor((mdCount * 2 + 2) / 3);
   return Math.max(1, Math.min(8, mdCount));
 }
+// Discipline aur appeal shikayat/anushasan committee ke paas, baaki 'reg' wale kaam registration committee ke paas.
+export const stageCommittee = type => type === 'discipline' || type === 'appeal' ? 'complaint' : 'registration';
 export function canVote(p, board, me, now = Date.now()) {
   if (p.status !== 'open' || !me || p.subject === me) return false;
-  if (p.stage === 'reg') return board.registration.includes(me) && !p.yes[me] && !p.no[me];
+  if (p.stage === 'reg') return board[stageCommittee(p.type)].includes(me) && !p.yes[me] && !p.no[me];
   if (p.stage === 'pres') return board.president === me || (!board.president && board.vp === me);
   if (p.stage === 'md') return board.mds[me] === p.team;
   return !!board.mds[me] && !p.mdYes[me] && !p.mdNo[me] && (!p.ends || now < p.ends);
@@ -43,7 +45,7 @@ export function effects(p, ctx) {
   const boardOp = change => ['set', 'meta', 'board', { ...b, ...change, via }];
   const mdsWithout = team => Object.fromEntries(Object.entries(b.mds).filter(([, t]) => t !== team));
   switch (p.type) {
-    case 'membership': return [['set', 'members', p.subject, { name: p.subjectName, teamId: '', position: '', status: 'member', until: 0, via }]];
+    case 'membership': return [['set', 'members', p.subject, { name: p.subjectName, city: d.city || '', country: d.country || '', teamId: '', position: '', status: 'member', until: 0, via }]];
     case 'teamAdd': return [['set', 'teams', p.team, { name: d.name, country: d.country, mdUid: d.mdUid, mdName: d.mdName, status: 'active', via }],
       member(d.mdUid, { teamId: p.team, position: '' }), boardOp({ mds: { ...b.mds, [d.mdUid]: p.team } })];
     case 'teamClose': return [['update', 'teams', p.team, { status: 'closed', via }],

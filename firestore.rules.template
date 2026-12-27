@@ -92,8 +92,8 @@ service cloud.firestore {
 
     // Niji jaankari.
     match /private/{id} {
-      allow get: if signed() && (id == me() || pres() || inC('registration')
-        || (isMd() && exists(at('members', id)) && get(at('members', id)).data.teamId == mds()[me()]));
+      // Poori detail: khud, President, registration committee aur har MD (kisi bhi member ki).
+      allow get: if signed() && (id == me() || pres() || inC('registration') || (isMd() && isMemberId(id)));
       allow create, update: if signed() && id == me() && !exists(at('members', id))
         && request.resource.data.email == request.auth.token.email;
     }
@@ -183,7 +183,7 @@ service cloud.firestore {
     function regVote() {
       let r = resource.data;
       let n = request.resource.data;
-      return r.stage == 'reg' && inC('registration') && r.subject != me() && !(me() in r.yes) && !(me() in r.no)
+      return r.stage == 'reg' && inC(r.type in ['discipline', 'appeal'] ? 'complaint' : 'registration') && r.subject != me() && !(me() in r.yes) && !(me() in r.no)
         && only(['yes', 'no', 'stage', 'status', 'note', 'codeOk'])
         && (r.type != 'membership' || n.no != r.no || 'codeOk' in r
           || n.codeOk == get(at('private', r.subject)).data.code)
@@ -225,7 +225,9 @@ service cloud.firestore {
 
     match /complaints/{id} {
       allow read: if signed() && (resource.data.by == me() || pres()
-        || (inC('complaint') && resource.data.kind == 'normal'));
+        || (inC('complaint') && resource.data.kind == 'normal')
+        // MD sirf padh sakta hai; apne khilaaf wali shikayat nahi.
+        || (isMd() && resource.data.againstUid != me()));
       allow create: if member() && request.resource.data.by == me() && request.resource.data.yes.size() == 0
         && request.resource.data.decision == ''
         && request.resource.data.stage == (request.resource.data.kind == 'officer' ? 'pres' : 'committee');

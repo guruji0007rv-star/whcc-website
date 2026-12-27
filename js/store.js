@@ -19,8 +19,8 @@ function demoStore() {
     async signOut() { who = null; try { localStorage.removeItem(KEY + '-who'); } catch {} emit(); },
     async isOwner() { return who === 'owner'; },
     async get(c, id) { const d = db[c]?.[id]; return d ? { ...d, id } : null; },
-    async list(c, field, value) {
-      return Object.entries(db[c] || {}).map(([id, d]) => ({ ...d, id })).filter(d => !field || d[field] === value);
+    async list(c, field, value, op = '==') {
+      return Object.entries(db[c] || {}).map(([id, d]) => ({ ...d, id })).filter(d => !field || (op === '!=' ? d[field] !== value : d[field] === value));
     },
     async batch(ops) {
       for (const [op, c, id, data] of ops) {
@@ -42,13 +42,15 @@ async function fireStore() {
   const ref = (c, id) => F.doc(db, c, id);
   return {
     async init(cb) { A.onAuthStateChanged(auth, u => cb(u ? { uid: u.uid, name: u.displayName || u.email, email: u.email } : null)); },
+    // Redirect nahi: web.app address par Chrome use poora nahi hone deta.
     async signIn() { await A.signInWithPopup(auth, new A.GoogleAuthProvider()); },
-    async signOut() { await A.signOut(auth); },
+    // Logout ke baad page naya load, warna agla sign in auth/internal-error deta hai.
+    async signOut() { await A.signOut(auth); location.reload(); },
     // Owner email sirf Firestore rules mein hai; yeh read sirf owner ko milti hai.
     async isOwner() { try { await F.getDoc(ref('ownercheck', 'me')); return true; } catch { return false; } },
     async get(c, id) { const s = await F.getDoc(ref(c, id)); return s.exists() ? { ...s.data(), id } : null; },
-    async list(c, field, value) {
-      const q = field ? F.query(F.collection(db, c), F.where(field, '==', value)) : F.collection(db, c);
+    async list(c, field, value, op = '==') {
+      const q = field ? F.query(F.collection(db, c), F.where(field, op, value)) : F.collection(db, c);
       return (await F.getDocs(q)).docs.map(d => ({ ...d.data(), id: d.id }));
     },
     async batch(ops) {
