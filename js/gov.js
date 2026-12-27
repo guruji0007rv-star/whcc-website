@@ -154,23 +154,32 @@ async function complaintList() {
   return [...new Map(all.map(c => [c.id, c])).values()].sort((a, b) => b.at - a.at);
 }
 
+const REG_LISTS = { new: ['open', ['New requests', 'नई requests']], approved: ['done', ['Approved list', 'मंज़ूर सूची']], rejected: ['rejected', ['Rejected list', 'नामंज़ूर सूची']] };
+const regRequests = async () => (await proposals()).filter(p => ['membership', 'join', 'resign', 'teamAdd', 'teamClose'].includes(p.type)).sort((a, b) => b.at - a.at);
+function summary(p, ms, teams) {
+  const who = o => Object.keys(o || {}).map(id => nameOf(ms, id)).join(', ');
+  const name = p.subjectName || p.data?.name || teams.find(x => x.id === p.team)?.name || '';
+  return `<li class="card"><h3>${esc(tn(p.type))}: ${esc(name)}</h3><p>${esc(statusText(p))}<br>${esc(when(p.at))}${who(p.yes) ? `<br>${esc(L('Approved by committee member', 'कमेटी सदस्य की मंज़ूरी'))}: ${esc(who(p.yes))}` : ''}${who(p.no) ? `<br>${esc(L('Rejected by', 'नामंज़ूर किया'))}: ${esc(who(p.no))}` : ''}${p.note ? `<br>${esc(L('Note', 'टिप्पणी'))}: ${esc(p.note)}` : ''}</p></li>`;
+}
+async function regListPage(key) {
+  const [status, label] = REG_LISTS[key];
+  const ms = await members(), teams = await teamsAll(), all = await regRequests(), found = all.filter(p => p.status === status);
+  return `<p><a href="#manage/registration">${esc(L('Back to Registration committee', 'Registration committee पर वापस'))}</a></p><h1>${esc(L(...label))}: ${found.length}</h1>` +
+    (key === 'approved' ? await welcome(all) : '') +
+    (key === 'new' ? await cards(found, ms, teams) : list(found.map(p => summary(p, ms, teams))));
+}
+
 // Har committee ka haal: kaun member hai aur kya kaam chal raha hai. Isme koi badlav nahi hota.
 async function overview(k, ms, teams) {
   const holders = S.board[k].map(id => `<li>${esc(nameOf(ms, id))}</li>`).join('') || `<li>${esc(t('none'))}</li>`;
   let out = `<p>${esc(L(...DUTIES[k]))}</p>${canC(k) ? '' : `<p class="note">${esc(L('You can only view. Only members of this committee can make changes.', 'आप सिर्फ़ देख सकते हैं। बदलाव सिर्फ़ इस कमेटी के सदस्य कर सकते हैं।'))}</p>`}` +
     card(L('Members of this committee', 'इस कमेटी के सदस्य'), `<ul>${holders}</ul>`);
-  const who = o => Object.keys(o || {}).map(id => nameOf(ms, id)).join(', ');
-  const requests = async types => {
-    const all = (await proposals()).filter(p => types.includes(p.type)).sort((a, b) => b.at - a.at).slice(0, 20);
-    return card(L('Requests and their status', 'Requests और उनकी हालत'), list(all.map(p => {
-      const team = teams.find(x => x.id === p.team)?.name;
-      return `<li class="card"><h3>${esc(tn(p.type))}: ${esc(p.subjectName || p.data?.name || team || '')}</h3><p>${esc(statusText(p))}${who(p.yes) ? `<br>${esc(L('Approved by committee member', 'कमेटी सदस्य की मंज़ूरी'))}: ${esc(who(p.yes))}` : ''}${who(p.no) ? `<br>${esc(L('Rejected by', 'नामंज़ूर किया'))}: ${esc(who(p.no))}` : ''}</p></li>`;
-    })));
-  };
+  const requests = async types => card(L('Requests and their status', 'Requests और उनकी हालत'),
+    list((await proposals()).filter(p => types.includes(p.type)).sort((a, b) => b.at - a.at).slice(0, 20).map(p => summary(p, ms, teams))));
   const open = (href, label) => `<p><a class="btn" href="#${href}">${esc(label)}</a></p>`;
   if (k === 'registration') {
-    if (canC(k)) out += open('requests', L('Open requests to approve', 'मंज़ूरी के लिए requests खोलें'));
-    out += await requests(['membership', 'join', 'resign', 'teamAdd', 'teamClose']);
+    const all = await regRequests(), n = status => all.filter(p => p.status === status).length;
+    out += card(L('Requests', 'Requests'), `<ul class="ranks">${Object.entries(REG_LISTS).map(([key, [status, label]]) => `<li><a class="btn" href="#manage/registration/${key}">${esc(L(...label))}: ${n(status)}</a></li>`).join('')}</ul>`);
   }
   if (k === 'constitution') {
     out += open('constitution', canC(k) ? L('Write or change articles', 'article लिखें या बदलें') : L('Read the constitution', 'संविधान पढ़ें'));
@@ -239,11 +248,13 @@ export const pages = {
     const ms = await members(), teams = await teamsAll(), all = (await proposals()).sort((a, b) => b.at - a.at);
     const open = all.filter(p => p.status === 'open' && (canVote(p, S.board, uid()) || S.owner));
     const other = all.filter(p => !open.includes(p)).slice(0, 30);
-    return `<h1>${esc(L('Requests', 'Requests'))}</h1>${await welcome(all)}<h2>${esc(L('Waiting for you', 'आपकी मंज़ूरी के इंतज़ार में'))}: ${open.length}</h2>${await cards(open, ms, teams)}<h2>${esc(L('Others and finished', 'बाकी और पूरी हो चुकी'))}</h2>${await cards(other, ms, teams)}`;
+    return `<h1>${esc(L('Requests', 'Requests'))}</h1><h2>${esc(L('Waiting for you', 'आपकी मंज़ूरी के इंतज़ार में'))}: ${open.length}</h2>${await cards(open, ms, teams)}<h2>${esc(L('Others and finished', 'बाकी और पूरी हो चुकी'))}</h2>${await cards(other, ms, teams)}`;
   },
 
   async manage(part) {
     if (!S.user || !isStaff()) return `<h1>${esc(t('manage'))}</h1><p>${esc(t('noAccess'))}</p>`;
+    const [base, view] = (part || '').split('/');
+    if (base === 'registration' && REG_LISTS[view] && canSee('registration')) return regListPage(view);
     const mine = Object.keys(COMMITTEES).filter(canSee);
     const extra = {};
     if (myTeam()) extra.team = L('MD work: my team', 'MD का काम: मेरी टीम');
@@ -258,7 +269,7 @@ ${Object.keys(extra).length ? `<h2>${esc(L('Other work', 'दूसरे का
     const ms = await members(), teams = await teamsAll(), active = teams.filter(x => x.status === 'active');
     let out = `<p><a href="#manage">${esc(L('Back to Manage', 'Manage पर वापस'))}</a></p><h1>${esc(committee ? cname(part) : extra[part])}</h1>`;
     const teamOpts = opt('', '-', '') + active.map(x => opt(x.id, x.name)).join('');
-    const teamForm = (kind, title, more = '') => `<form data-form="${kind}"><h3>${esc(title)}</h3>${field(`${kind}-n`, t('teamName'), 'name', 'data-req maxlength="40"')}${field(`${kind}-c`, t('country'), 'country', 'data-req maxlength="40"')}${more}${submit(title)}</form>`;
+    const teamForm = (kind, title, more = '') => `<form data-form="${kind}"><h3>${esc(title)}</h3>${field(`${kind}-n`, t('teamName'), 'name', 'data-req maxlength="40"')}${more}${submit(title)}</form>`;
     if (committee) out += await overview(part, ms, teams);
     if (part === 'owner') {
       const founding = active.filter(x => x.founding).length;
@@ -299,7 +310,7 @@ ${m.id === uid() ? '' : req?.status === 'open' ? `<p>${esc(tn('discipline'))}: $
 
   async teams() {
     const ms = await members(), teams = (await teamsAll()).filter(x => x.status === 'active').sort((a, b) => a.name.localeCompare(b.name));
-    return `<h1>${esc(t('teams'))}</h1>${list(teams.map(x => `<li class="card"><h2><a href="#team/${esc(x.id)}">${esc(x.name)}</a></h2><p>${esc(x.country)}<br>${esc(t('md'))}: ${esc(x.mdName)}<br>${esc(t('players'))}: ${ms.filter(m => m.teamId === x.id).length}</p></li>`))}`;
+    return `<h1>${esc(t('teams'))}</h1>${list(teams.map(x => `<li class="card"><h2><a href="#team/${esc(x.id)}">${esc(x.name)}</a></h2><p>${esc(t('md'))}: ${esc(x.mdName)}<br>${esc(t('players'))}: ${ms.filter(m => m.teamId === x.id).length}</p></li>`))}`;
   },
 
   async board() {
@@ -515,7 +526,7 @@ export const forms = {
   async position({ f, val }) { await write([['update', 'members', f.dataset.id, { position: val('position') }]], `position set ${f.dataset.id}`); },
   async founding({ val }) {
     const ms = await members(), md = val('md'), id = newId('T');
-    await write([['set', 'teams', id, { name: val('name'), country: val('country'), mdUid: md, mdName: nameOf(ms, md), status: 'active', founding: true, via: 'owner' }],
+    await write([['set', 'teams', id, { name: val('name'), country: val('name'), mdUid: md, mdName: nameOf(ms, md), status: 'active', founding: true, via: 'owner' }],
       ['update', 'members', md, { teamId: id, position: '' }], ['set', 'meta', 'board', { ...S.board, mds: { ...S.board.mds, [md]: id }, via: 'owner' }]], `founding team added ${val('name')}`);
   },
   async ownerCommittee({ f, val }) {
@@ -525,7 +536,7 @@ export const forms = {
   async teamAdd({ val }) {
     const name = val('name');
     if ((await teamsAll()).some(x => x.status === 'active' && x.name.toLowerCase() === name.toLowerCase())) return fail(L('A team with this name exists.', 'इस नाम की टीम पहले से है।'));
-    await send(newId('P'), 'teamAdd', { team: newId('T'), data: { name, country: val('country') }, yes: inC('registration') ? { [uid()]: true } : {} });
+    await send(newId('P'), 'teamAdd', { team: newId('T'), data: { name, country: name }, yes: inC('registration') ? { [uid()]: true } : {} });
   },
   async teamClose({ val }) {
     const team = (await teamsAll()).find(x => x.id === val('team'));

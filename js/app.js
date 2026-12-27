@@ -4,6 +4,7 @@ import { parseMatch, matchId } from './csv.js';
 import { STAGES, isKO, linkResults, nextRound, champion } from './schedule.js';
 import { playerStats, teamTable, POINTS, MIN_INNINGS } from './stats.js';
 import * as gov from './gov.js';
+import { canSpeak, speaking, speakPage, stopSpeaking, onSpeakChange } from './speak.js';
 import { S, L, $, esc, opt, btn, card, say, write, log, newId, emptyBoard, list, submit, uid, isMember, canC, isPres, myTeam, isStaff, suspended } from './ui.js';
 
 let store, user = null, owner = false, showTest = false, draft = null;
@@ -42,7 +43,7 @@ const fields = p => [
   ['highest', p.best === null ? null : p.best + (p.bestNotOut ? '*' : '')]
 ];
 const teamFields = (r, team, rank) => [
-  ['rank', num(rank)], ['team', team?.name ?? null], ['country', team?.country || null], ['totalPts', num(r?.points ?? null)],
+  ['rank', num(rank)], ['team', team?.name ?? null], ['totalPts', num(r?.points ?? null)],
   ['played', num(r?.played ?? null)], ['won', num(r?.won ?? null)], ['lost', num(r?.lost ?? null)], ['shared', num(r?.shared ?? null)],
   ['winPct', r?.played ? (r.won * 100 / r.played).toFixed(1) + '%' : null]
 ];
@@ -64,19 +65,22 @@ const loadTeams = gov.teamsAll;
 const loadMatches = async (pending = false) => (await store.list('matches')).filter(m => (showTest || !m.test) && (pending || m.status !== 'pending')).sort((a, b) => b.uploadedAt - a.uploadedAt);
 const tname = (teams, id) => teams.find(x => x.id === id)?.name || '?';
 
-function chrome(route) {
+const listenText = () => speaking() ? L('Stop listening', 'सुनाना बंद करें') : L('Listen to this page', 'यह page सुनें');
+onSpeakChange(() => { const b = $('[data-act=listen]'); if (b) b.textContent = listenText(); });
+
+function chrome(route, waiting = 0) {
   document.documentElement.lang = getLang();
   $('#skip').textContent = t('skip');
   const links = ['home'];
   if (user) links.push(...(isMember() ? ['rankings', 'tournaments', 'matches', 'teams', 'registered', 'board', 'elections', 'complaints', 'constitution', 'requests', 'me'] : ['constitution', 'me']));
   if (user && isStaff()) links.push('manage');
   const names = { registered: L('Members', 'सदस्य'), elections: L('Election', 'चुनाव'), complaints: L('Complaints', 'शिकायतें'), constitution: L('Constitution', 'संविधान'), requests: L('Requests', 'Requests') };
-  $('#nav').innerHTML = links.map(l => `<a href="#${l}"${route === l ? ' aria-current="page"' : ''}>${esc(names[l] || t(l))}</a>`).join('');
+  $('#nav').innerHTML = links.map(l => `<a href="#${l}"${route === l ? ' aria-current="page"' : ''}>${esc(names[l] || t(l))}${l === 'requests' && waiting ? ` (${waiting})` : ''}</a>`).join('');
   const lang = `<label class="row" for="lang">${esc(t('language'))} <select id="lang">${opt('en', 'English', getLang())}${opt('hi', 'हिन्दी', getLang())}</select></label>`;
   let auth;
   if (DEMO) auth = `<label class="row" for="demo">${esc(t('demoAs'))} <select id="demo">${opt('', '-', user?.uid || '')}${Object.values(store.people).map(p => opt(p.uid, p.name, user?.uid)).join('')}</select></label>`;
   else auth = user ? `<span>${esc(user.name)}</span>${btn('signout', t('signout'))}` : btn('signin', t('signin'), {}, 'go');
-  $('#top').innerHTML = lang + auth + (owner ? `<label class="check"><input type="checkbox" id="showTest"${showTest ? ' checked' : ''}> ${esc(t('showTest'))}</label>` : '');
+  $('#top').innerHTML = lang + auth + (canSpeak ? btn('listen', listenText()) : '') + (owner ? `<label class="check"><input type="checkbox" id="showTest"${showTest ? ' checked' : ''}> ${esc(t('showTest'))}</label>` : '');
 }
 
 const matchCard = (m, teams, del) => `<article class="card"><h3>${esc(tname(teams, m.teamIds[0]))} v ${esc(tname(teams, m.teamIds[1]))}${m.test ? ` (${esc(t('testTag'))})` : ''}</h3>
@@ -350,7 +354,8 @@ async function refresh() {
 S.board = emptyBoard();
 let seq = 0;
 async function render(focus) {
-  const [route, arg] = (location.hash.slice(1) || 'home').split('/');
+  const [route, ...rest] = (location.hash.slice(1) || 'home').split('/');
+  const arg = rest.join('/') || undefined;
   let page = pages[route] ? route : 'home';
   const mine = ++seq;
   if (user) await refresh();
@@ -358,7 +363,9 @@ async function render(focus) {
   if (!user) page = page === 'constitution' || page === 'me' ? page : 'home';
   else if (!isMember() && !['home', 'constitution', 'me'].includes(page)) page = 'me';
   const keep = document.activeElement?.id;
-  chrome(['player', 'team'].includes(page) ? 'rankings' : page === 'tournament' ? 'tournaments' : page);
+  const waiting = user && isMember() ? await gov.pendingCount().catch(() => 0) : 0;
+  if (mine !== seq) return;
+  chrome(['player', 'team'].includes(page) ? 'rankings' : page === 'tournament' ? 'tournaments' : page, waiting);
   copies = [];
   let html;
   try { html = await pages[page](arg); }
@@ -395,6 +402,7 @@ document.addEventListener('click', async e => {
   if (!b) return;
   const { act, id } = b.dataset;
   try {
+    if (act === 'listen') return speakPage($('#main'), () => say(L('Could not speak. Check text-to-speech in your phone settings.', 'आवाज़ नहीं चल पाई। Phone की settings में text-to-speech जाँचें।')));
     if (act === 'signin') return await store.signIn();
     if (act === 'signout') return await store.signOut();
     if (act === 'copy') return await copy(copies[b.dataset.i]);
@@ -427,7 +435,7 @@ document.addEventListener('click', async e => {
 
 document.addEventListener('change', async e => {
   const { id, value } = e.target;
-  if (id === 'lang') { setLang(value); await render(); }
+  if (id === 'lang') { stopSpeaking(); setLang(value); await render(); }
   else if (id === 'demo') { value ? await store.signIn(value) : await store.signOut(); }
   else if (id === 'showTest') { showTest = e.target.checked; await render(); }
   else if (id === 'ruleFor') { ruleTarget = value; await render(); }
@@ -499,7 +507,8 @@ document.addEventListener('submit', async e => {
   } catch (err) { button.disabled = false; fail(err); }
 });
 
-window.addEventListener('hashchange', () => render('page'));
+window.addEventListener('hashchange', () => { stopSpeaking(); render('page'); });
+window.addEventListener('pagehide', stopSpeaking);
 
 (async () => {
   try {
