@@ -180,6 +180,7 @@ service cloud.firestore {
     }
     function stayed() { return request.resource.data.status == 'open' && request.resource.data.stage == resource.data.stage; }
     function regNext(t) { return t == 'membership' ? 'done' : (t == 'join' ? 'md' : 'pres'); }
+    function regNeed(t) { return t == 'membership' ? 1 : 2; }
     function regVote() {
       let r = resource.data;
       let n = request.resource.data;
@@ -187,8 +188,9 @@ service cloud.firestore {
         && only(['yes', 'no', 'stage', 'status', 'note', 'codeOk'])
         && (r.type != 'membership' || n.no != r.no || 'codeOk' in r
           || n.codeOk == get(at('private', r.subject)).data.code)
-        && ((addedMe('yes') && n.no == r.no && (n.yes.size() >= 2 ? moved(regNext(r.type)) : stayed()))
-          || (addedMe('no') && n.yes == r.yes && n.stage == r.stage && n.status == (n.no.size() >= 2 ? 'rejected' : 'open')));
+        // Membership ke liye ek member kaafi (code ke saath), baaki kaam ke liye do.
+        && ((addedMe('yes') && n.no == r.no && (n.yes.size() >= regNeed(r.type) ? moved(regNext(r.type)) : stayed()))
+          || (addedMe('no') && n.yes == r.yes && n.stage == r.stage && n.status == (n.no.size() >= regNeed(r.type) ? 'rejected' : 'open')));
     }
     function oneDecides() {
       let r = resource.data;

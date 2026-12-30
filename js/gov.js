@@ -75,7 +75,7 @@ async function details(p, ms, teams) {
   if (p.note) body += `<p>${esc(L('Note', 'टिप्पणी'))}: ${esc(p.note)}</p>`;
   if (p.type === 'membership' && p.status === 'open' && (canC('registration') || isPres())) {
     const x = await S.store.get('private', p.subject);
-    if (x) body += `<dl><dt>${esc(t('fullName'))}</dt><dd>${esc(x.name)}</dd><dt>${esc(L('City and country', 'शहर और देश'))}</dt><dd>${esc(x.city)}, ${esc(x.country)}</dd><dt>${esc(L('WhatsApp number', 'WhatsApp नंबर'))}</dt><dd>+${esc(x.phone)}</dd></dl>`;
+    if (x) body += `<dl><dt>${esc(t('fullName'))}</dt><dd>${esc(x.name)}</dd><dt>${esc(L('City and country', 'शहर और देश'))}</dt><dd>${esc(x.city)}, ${esc(x.country)}</dd><dt>${esc(L('WhatsApp number', 'WhatsApp नंबर'))}</dt><dd>+${esc(x.phone)}</dd></dl>${p.codeOk ? '' : `<p>${esc(L('Check that the code came from this WhatsApp number.', 'देख लें कि कोड इसी WhatsApp नंबर से आया है।'))}</p>`}`;
   }
   if (p.type === 'membership' && p.codeOk) body += `<p><strong>${esc(L('WhatsApp number is verified.', 'WhatsApp नंबर verify हो चुका है।'))}</strong></p>`;
   if (p.type === 'resign' && p.status === 'open') {
@@ -96,26 +96,41 @@ async function proposalCard(p, ms, teams) {
   if (mine || force) {
     let pick = '';
     if (p.type === 'teamAdd' && (force || p.stage === 'pres')) pick = select(`md-${p.id}`, L('Managing Director of this team', 'इस टीम का मैनेजिंग डायरेक्टर'), 'md', memberOpts(ms, m => !S.board.mds[m.id]), '');
-    if (mine && p.type === 'membership' && !p.codeOk) pick += field(`cd-${p.id}`, `${L('Code received on WhatsApp from', 'WhatsApp पर आया कोड, भेजने वाला')} ${p.subjectName}`, 'code', 'maxlength="10" autocapitalize="characters" autocomplete="off" spellcheck="false"');
-    actions = `<form data-form="vote" data-id="${esc(p.id)}">${pick}${field(`n-${p.id}`, L('Note (needed to reject)', 'टिप्पणी (मना करने के लिए ज़रूरी)'), 'note', 'maxlength="300"')}<div class="row">
-<button class="go" value="${force ? 'force' : 'yes'}" aria-label="${esc(`${t('approve')}: ${label}`)}">${esc(t('approve'))}</button><button class="bad" value="${force ? 'kill' : 'no'}" aria-label="${esc(`${t('reject')}: ${label}`)}">${esc(t('reject'))}</button></div></form>`;
+    if (mine && p.type === 'membership' && !p.codeOk) {
+      const old = (await S.store.get('private', p.subject))?.code || '';
+      pick += field(`cd-${p.id}`, L(`Code sent by ${p.subjectName}`, `${p.subjectName} का भेजा कोड`), 'code', `${/\D/.test(old) ? 'autocapitalize="characters"' : 'inputmode="numeric"'} maxlength="10" autocomplete="off" spellcheck="false"`);
+    }
+    actions = `<form data-form="vote" data-id="${esc(p.id)}">${pick}
+<div class="row"><button class="go" value="${force ? 'force' : 'yes'}" aria-label="${esc(`${t('approve')}: ${label}`)}">${esc(t('approve'))}</button></div>
+${field(`n-${p.id}`, L('Reason, only if rejecting', 'वजह, सिर्फ़ मना करने पर'), 'note', 'maxlength="300"')}
+<div class="row"><button class="bad" value="${force ? 'kill' : 'no'}" aria-label="${esc(`${t('reject')}: ${label}`)}">${esc(t('reject'))}</button></div></form>`;
   }
   if (p.subject === uid() && p.type === 'discipline' && p.status === 'open') actions += `<form data-form="reply" data-id="${esc(p.id)}">${area(`r-${p.id}`, L('Your reply', 'आपका जवाब'), 'reply', 'data-req maxlength="500"', p.reply)}${submit(L('Send reply', 'जवाब भेजें'))}</form>`;
-  return `<li class="card"><h3>${esc(tn(p.type))}</h3><p><strong>${esc(statusText(p))}</strong><br><span class="note">${esc(L('Sent by', 'भेजने वाला'))}: ${esc(p.byName)}, ${esc(when(p.at))}</span></p>${await details(p, ms, teams)}${actions}</li>`;
+  return `<li class="card"><h3>${esc(tn(p.type))}${p.subjectName ? `: ${esc(p.subjectName)}` : ''}</h3><p><strong>${esc(statusText(p))}</strong><br><span class="note">${esc(L('Sent by', 'भेजने वाला'))}: ${esc(p.byName)}, ${esc(when(p.at))}</span></p>${await details(p, ms, teams)}${actions}</li>`;
 }
 const cards = async (ps, ms, teams) => list(await Promise.all(ps.map(p => proposalCard(p, ms, teams))));
 
 // Naye members ko badhaai: WhatsApp khulta hai, Send committee wala dabata hai.
+async function congratsLink(id) {
+  const x = await S.store.get('private', id);
+  if (!x) return '';
+  const text = `Mubarak ho ${x.name}! Aap WHCC (World Hand Cricket Control Board) ke official member ban gaye hain. Congratulations, you are now an official WHCC member. ${location.origin + location.pathname}`;
+  return `<a class="btn" href="${esc(wa(text, x.phone))}" target="_blank" rel="noopener">${esc(L(`Send congratulations to ${x.name} on WhatsApp`, `${x.name} को WhatsApp पर बधाई भेजें`))}</a>`;
+}
 async function welcome(all) {
   if (!canC('registration')) return '';
   const done = all.filter(p => p.type === 'membership' && p.status === 'done').slice(0, 10), items = [];
   for (const p of done) {
-    const x = await S.store.get('private', p.subject);
-    if (!x) continue;
-    const text = `Mubarak ho ${x.name}! Aap WHCC (World Hand Cricket Control Board) ke official member ban gaye hain. Congratulations, you are now an official WHCC member. ${location.origin + location.pathname}`;
-    items.push(`<li><a class="btn" href="${esc(wa(text, x.phone))}" target="_blank" rel="noopener">${esc(L(`Send congratulations to ${x.name} on WhatsApp`, `${x.name} को WhatsApp पर बधाई भेजें`))}</a></li>`);
+    const link = await congratsLink(p.subject);
+    if (link) items.push(`<li>${link}</li>`);
   }
   return items.length ? card(L('New members: send congratulations', 'नए सदस्य: बधाई भेजें'), `<ul class="ranks">${items.join('')}</ul>`) : '';
+}
+// Abhi-abhi approve hua member: badhaai button wahin, taaki dhoondhna na pade.
+let justApproved = null;
+async function approvedNow() {
+  if (!justApproved || justApproved.by !== uid() || !canC('registration')) return '';
+  return `<section class="card"><h2 id="justDone" tabindex="-1">${esc(L(`${justApproved.name} is now a member`, `${justApproved.name} अब सदस्य हैं`))}</h2><p>${await congratsLink(justApproved.id)}</p></section>`;
 }
 async function membershipPage() {
   const req = await S.store.get('proposals', `membership_${uid()}`), x = await S.store.get('private', uid());
@@ -165,7 +180,7 @@ async function regListPage(key) {
   const [status, label] = REG_LISTS[key];
   const ms = await members(), teams = await teamsAll(), all = await regRequests(), found = all.filter(p => p.status === status);
   return `<p><a href="#manage/registration">${esc(L('Back to Registration committee', 'Registration committee पर वापस'))}</a></p><h1>${esc(L(...label))}: ${found.length}</h1>` +
-    (key === 'approved' ? await welcome(all) : '') +
+    (key === 'approved' ? await welcome(all) : '') + (key === 'new' ? await approvedNow() : '') +
     (key === 'new' ? await cards(found, ms, teams) : list(found.map(p => summary(p, ms, teams))));
 }
 
@@ -248,7 +263,7 @@ export const pages = {
     const ms = await members(), teams = await teamsAll(), all = (await proposals()).sort((a, b) => b.at - a.at);
     const open = all.filter(p => p.status === 'open' && (canVote(p, S.board, uid()) || S.owner));
     const other = all.filter(p => !open.includes(p)).slice(0, 30);
-    return `<h1>${esc(L('Requests', 'Requests'))}</h1><h2>${esc(L('Waiting for you', 'आपकी मंज़ूरी के इंतज़ार में'))}: ${open.length}</h2>${await cards(open, ms, teams)}<h2>${esc(L('Others and finished', 'बाकी और पूरी हो चुकी'))}</h2>${await cards(other, ms, teams)}`;
+    return `<h1>${esc(L('Requests', 'Requests'))}</h1>${await approvedNow()}<h2>${esc(L('Waiting for you', 'आपकी मंज़ूरी के इंतज़ार में'))}: ${open.length}</h2>${await cards(open, ms, teams)}<h2>${esc(L('Others and finished', 'बाकी और पूरी हो चुकी'))}</h2>${await cards(other, ms, teams)}`;
   },
 
   async manage(part) {
@@ -506,13 +521,19 @@ export const forms = {
     if (change.status === 'done' && p.type === 'teamAdd' && !p.data.mdUid) return fail(L('Choose the Managing Director first.', 'पहले मैनेजिंग डायरेक्टर चुनें।'));
     if (mdUid) change.data = p.data;
     if (pressed === 'yes' && p.type === 'membership' && !p.codeOk) {
+      const box = $(`#cd-${p.id}`);
+      if (!val('code')) { box?.focus(); return fail(L('First type the code that came on WhatsApp.', 'पहले WhatsApp पर आया कोड लिखें।')); }
       const x = await S.store.get('private', p.subject), code = val('code').toUpperCase();
-      if (code !== x?.code) return fail(L('The code does not match. Type the code that came on WhatsApp.', 'कोड मेल नहीं खाता। WhatsApp पर आया कोड लिखें।'));
+      if (code !== x?.code) return box?.focus(), fail(L('The code does not match. Type the code that came on WhatsApp.', 'कोड मेल नहीं खाता। WhatsApp पर आया कोड लिखें।'));
       change.codeOk = code;
     }
     const ops = [['update', 'proposals', p.id, change]];
     if (change.status === 'done') ops.push(...await finalOps(p));
     await write(ops, `${pressed} ${p.type} ${p.subjectName || p.data.name || ''}`);
+    if (p.type === 'membership' && change.status === 'done') {
+      justApproved = { id: p.subject, name: p.subjectName, by: uid() };
+      setTimeout(() => { $('#justDone')?.focus(); say(L(`Approved: ${p.subjectName} is now a member.`, `मंज़ूर: ${p.subjectName} अब सदस्य हैं।`)); }, 350);
+    }
   },
   async reply({ f, val }) { await write([['update', 'proposals', f.dataset.id, { reply: val('reply') }]], 'player replied'); },
   async appeal({ val }) { await send(`appeal_${uid()}`, 'appeal', { subject: uid(), subjectName: S.user.name, reason: val('reason') }); },

@@ -7,7 +7,7 @@ export function after(type, stage) {
   return 'done';
 }
 export function need(type, stage, mdCount) {
-  if (stage === 'reg') return 2;
+  if (stage === 'reg') return type === 'membership' ? 1 : 2; // membership: ek member, code ke saath
   if (stage !== 'mds') return 1;
   if (type === 'vp') return Math.floor(mdCount / 2) + 1;
   if (type === 'removeOfficer') return Math.floor((mdCount * 2 + 2) / 3);
@@ -30,7 +30,7 @@ export function voted(p, me, yes, board, note = '') {
   if (p.stage === 'reg') {
     (yes ? q.yes : q.no)[me] = true;
     if (yes && Object.keys(q.yes).length >= needed) advance();
-    if (!yes && Object.keys(q.no).length >= 2) q.status = 'rejected';
+    if (!yes && Object.keys(q.no).length >= needed) q.status = 'rejected';
   } else if (p.stage === 'mds') {
     (yes ? q.mdYes : q.mdNo)[me] = true;
     if (yes && Object.keys(q.mdYes).length >= needed) advance();
